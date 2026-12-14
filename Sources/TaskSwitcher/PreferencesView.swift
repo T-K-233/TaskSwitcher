@@ -1,0 +1,153 @@
+import Combine
+import ServiceManagement
+import SwiftUI
+
+/// Live state for the settings window. (A plain ObservableObject: SwiftUI's @State is a compiler
+/// macro in recent SDKs, which the Command Line Tools cannot expand.)
+final class PreferencesState: ObservableObject {
+    let accessibilityGranted: () -> Bool
+    let screenRecordingGranted: () -> Bool
+    let requestScreenRecording: () -> Void
+
+    @Published var axGranted = false
+    @Published var screenGranted = false
+    @Published var launchAtLogin = SMAppService.mainApp.status == .enabled {
+        didSet {
+            guard launchAtLogin != (SMAppService.mainApp.status == .enabled) else { return }
+            do {
+                if launchAtLogin { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            } catch {
+                DispatchQueue.main.async { self.launchAtLogin = SMAppService.mainApp.status == .enabled }
+            }
+        }
+    }
+
+    init(accessibilityGranted: @escaping () -> Bool, screenRecordingGranted: @escaping () -> Bool,
+         requestScreenRecording: @escaping () -> Void) {
+        self.accessibilityGranted = accessibilityGranted
+        self.screenRecordingGranted = screenRecordingGranted
+        self.requestScreenRecording = requestScreenRecording
+    }
+
+    func refresh() {
+        let ax = accessibilityGranted()
+        let screen = screenRecordingGranted()
+        if ax != axGranted { axGranted = ax }
+        if screen != screenGranted { screenGranted = screen }
+    }
+}
+
+struct PreferencesView: View {
+    @ObservedObject var state: PreferencesState
+
+    @AppStorage(AppSettings.Key.trigger) private var trigger = TriggerKey.command.rawValue
+    @AppStorage(AppSettings.Key.layout) private var layout = SwitcherLayoutMode.windows.rawValue
+    @AppStorage(AppSettings.Key.placement) private var placement = Placement.activeScreen.rawValue
+    @AppStorage(AppSettings.Key.windowPreviews) private var windowPreviews = true
+    @AppStorage(AppSettings.Key.includeMinimized) private var includeMinimized = true
+    @AppStorage(AppSettings.Key.includeHiddenApps) private var includeHiddenApps = true
+    @AppStorage(AppSettings.Key.includeOtherSpaces) private var includeOtherSpaces = true
+    @AppStorage(AppSettings.Key.includeAppsWithoutWindows) private var includeAppsWithoutWindows = false
+    @AppStorage(AppSettings.Key.popupDelay) private var popupDelay = 150
+    @AppStorage(AppSettings.Key.reverseMouseScrolling) private var reverseMouseScrolling = false
+
+    /// Permissions are granted in System Settings, so check again whenever you come back.
+    private let refresh = NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+
+    var body: some View {
+        Form {
+            // Only while something is missing, and first: nothing works without it.
+            if !state.axGranted || (windowPreviews && !state.screenGranted) {
+                Section("Permissions") {
+                    if !state.axGranted {
+                        permissionRow("Accessibility", detail: reverseMouseScrolling
+                                      ? "Required for the keyboard shortcut and mouse scrolling"
+                                      : "Required for the keyboard shortcut") {
+                            open("Privacy_Accessibility")
+                        }
+                    }
+                    if windowPreviews && !state.screenGranted {
+                        permissionRow("Screen & System Audio Recording", detail: "Required for window previews") {
+                            state.requestScreenRecording()
+                            open("Privacy_ScreenCapture")
+                        }
+                    }
+                }
+            }
+            Section {
+                Picker(selection: $trigger) {
+                    Text("⌘Tab").tag(TriggerKey.command.rawValue)
+                    Text("⌥Tab").tag(TriggerKey.option.rawValue)
+                } label: {
+                    Text("Keyboard shortcut")
+                    Text("Press \(modifier)` to switch between windows of the current app.")
+                }
+                Picker("Switch between", selection: $layout) {
+                    Text("Windows").tag(SwitcherLayoutMode.windows.rawValue)
+                    Text("Apps").tag(SwitcherLayoutMode.apps.rawValue)
+                }
+                Toggle("Open at login", isOn: $state.launchAtLogin)
+            }
+
+            Section("Appearance") {
+                Picker("Show on", selection: $placement) {
+                    Text("Display with active window").tag(Placement.activeScreen.rawValue)
+                    Text("Display with pointer").tag(Placement.pointerScreen.rawValue)
+                    Text("Main display").tag(Placement.primaryScreen.rawValue)
+                }
+                Slider(value: delay, in: 0...500, step: 50) {
+                    Text("Delay before showing")
+                } minimumValueLabel: {
+                    Text("Short")
+                } maximumValueLabel: {
+                    Text("Long")
+                }
+                Toggle("Show window previews", isOn: $windowPreviews)
+            }
+
+            Section("Show in Switcher") {
+                Toggle("Minimized windows", isOn: $includeMinimized)
+                Toggle("Windows on other Spaces", isOn: $includeOtherSpaces)
+                Toggle("Hidden apps", isOn: $includeHiddenApps)
+                Toggle("Apps with no open windows", isOn: $includeAppsWithoutWindows)
+            }
+
+            Section("Mouse") {
+                Toggle("Reverse scroll wheel direction", isOn: $reverseMouseScrolling)
+            }
+
+        }
+        .formStyle(.grouped)
+        .frame(width: 460)
+        .fixedSize(horizontal: false, vertical: true)
+        .onAppear { state.refresh() }
+        .onReceive(refresh) { _ in state.refresh() }
+    }
+
+    private var modifier: String {
+        TriggerKey(rawValue: trigger)?.symbol ?? "⌘"
+    }
+
+    private var delay: Binding<Double> {
+        Binding(get: { Double(popupDelay) }, set: { popupDelay = Int($0.rounded()) })
+    }
+
+    private func permissionRow(_ title: String, detail: String, action: @escaping () -> Void) -> some View {
+        HStack {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.yellow)
+            VStack(alignment: .leading) {
+                Text(title)
+                Text(detail).font(.callout).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Open System Settings", action: action)
+        }
+    }
+
+    private func open(_ pane: String) {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}
