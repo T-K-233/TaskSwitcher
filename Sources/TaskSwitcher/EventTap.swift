@@ -1,9 +1,6 @@
 import CoreGraphics
 import Foundation
 
-/// A CGEvent tap that runs on its own thread, so a busy main thread never delays typing or
-/// scrolling. `handler` sees each event on that thread; returning nil drops the event.
-/// Starting it fails until the app has the Accessibility permission.
 final class EventTap {
     typealias Handler = (CGEventType, CGEvent) -> Unmanaged<CGEvent>?
 
@@ -64,11 +61,14 @@ final class EventTap {
 
     fileprivate func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            // macOS switches a tap off if it ever answers too slowly; switch it straight back on.
-            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            reenableAfterSystemDisabledTap()
             return Unmanaged.passUnretained(event)
         }
         return handler(type, event)
+    }
+
+    private func reenableAfterSystemDisabledTap() {
+        if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
     }
 }
 

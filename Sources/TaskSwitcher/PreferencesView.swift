@@ -2,8 +2,6 @@ import Combine
 import ServiceManagement
 import SwiftUI
 
-/// Live state for the settings window. (A plain ObservableObject: SwiftUI's @State is a compiler
-/// macro in recent SDKs, which the Command Line Tools cannot expand.)
 final class PreferencesState: ObservableObject {
     let accessibilityGranted: () -> Bool
     let screenRecordingGranted: () -> Bool
@@ -50,14 +48,11 @@ struct PreferencesView: View {
     @AppStorage(AppSettings.Key.includeAppsWithoutWindows) private var includeAppsWithoutWindows = false
     @AppStorage(AppSettings.Key.popupDelay) private var popupDelay = 150
     @AppStorage(AppSettings.Key.reverseMouseScrolling) private var reverseMouseScrolling = false
-
-    /// Permissions are granted in System Settings, so check again whenever you come back.
-    private let refresh = NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+    private let returnedFromSystemSettings = NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
 
     var body: some View {
         Form {
-            // Only while something is missing, and first: nothing works without it.
-            if !state.axGranted || (windowPreviews && !state.screenGranted) {
+            if isMissingPermission {
                 Section("Permissions") {
                     if !state.axGranted {
                         permissionRow("Accessibility", detail: reverseMouseScrolling
@@ -115,13 +110,16 @@ struct PreferencesView: View {
             Section("Mouse") {
                 Toggle("Reverse scroll wheel direction", isOn: $reverseMouseScrolling)
             }
-
         }
         .formStyle(.grouped)
         .frame(width: 460)
         .fixedSize(horizontal: false, vertical: true)
         .onAppear { state.refresh() }
-        .onReceive(refresh) { _ in state.refresh() }
+        .onReceive(returnedFromSystemSettings) { _ in state.refresh() }
+    }
+
+    private var isMissingPermission: Bool {
+        !state.axGranted || (windowPreviews && !state.screenGranted)
     }
 
     private var modifier: String {

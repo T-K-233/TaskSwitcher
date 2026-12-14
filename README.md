@@ -2,197 +2,137 @@
 
 # Task Switcher
 
-A macOS **⌘Tab** replacement that looks and behaves like Ubuntu's (GNOME Shell's) switcher. By
-default every window gets its own preview tile, most recently used first. Built natively in Swift/AppKit, as a menu-bar app.
+Task Switcher replaces the macOS **⌘Tab** switcher with the Ubuntu (GNOME Shell) switcher. Each window has a preview tile. The most recently used window is first.
 
 ![Window layout on Liquid Glass](docs/screenshots/07-liquid-glass.png)
 
-On macOS 26 and later the panels sit on **Liquid Glass**, tinted toward the Ubuntu gray and darkened
-just enough that the white labels stay readable over white windows. Like Ubuntu's, the switcher is
-dark whatever the system appearance (GNOME's switcher colors don't change with its light style).
-Before macOS 26 the panels are solid:
+On macOS 26 and later, the panels use Liquid Glass. On earlier versions, they are solid gray. The switcher is always dark, as in Ubuntu:
 
 ![Window layout, solid](docs/screenshots/01-window-switcher.png)
 
-Prefer one icon per app? Switch the layout in Settings and the selected app's windows appear
-underneath it right away:
+## How it works
+
+The behavior and sizes come from the GNOME Shell source (`js/ui/altTab.js`, `js/ui/switcherPopup.js`).
+
+| Key | Action |
+|---|---|
+| ⌘Tab, ⇧⌘Tab | Open the switcher and move forward or backward. Two quick ⌘Tabs go back to the first window. |
+| ⌘` | Show the windows of the current app only |
+| ← → ↑ ↓ | Move the selection |
+| Q, W, H | Quit the app, close the window, hide the app |
+| Esc | Cancel |
+| Release ⌘ | Go to the selected window |
+
+There are two layouts. **Windows** shows one tile for each window, across all apps and Spaces. **Apps** shows one icon for each app, with its windows below the selected app:
 
 ![App layout](docs/screenshots/08-liquid-glass-apps.png)
 
-## How it behaves
+The popup shows after 150 ms, so a quick ⌘Tab has no popup. You can also point, click and scroll in the switcher. When you select a window on another Space, macOS goes to that Space.
 
-Everything below comes from GNOME Shell's own source (`js/ui/altTab.js`, `js/ui/switcherPopup.js`,
-`data/theme/gnome-shell-sass/widgets/_switcher-popup.scss`). Ubuntu's Yaru theme ships that same
-stylesheet unchanged and only swaps the base gray.
+Differences from GNOME:
 
-**Shortcuts.** **⌘Tab** opens the switcher and replaces the macOS one; **⌘`** (the key above Tab)
-opens it on the current app's windows. ⌥Tab, as on Ubuntu, is an option in Settings.
-
-**Two layouts** (Settings › Switch between: Windows or Apps):
-
-| | Each window as its own tile (default) | App icons, with windows underneath |
-|---|---|---|
-| Modeled on | GNOME's window switcher (`WindowSwitcherPopup`) | GNOME's app switcher (`AppSwitcherPopup`) |
-| The row shows | one preview per window, the app's icon in its corner; the selected window's title below | one icon per app; a multi-window app's previews drop down as soon as it's selected (GNOME waits 500 ms) |
-| Order | windows by last use, across apps and Spaces (GNOME's tab list) | apps by last use |
-| ⌘Tab opens on | the previous window, even another window of the same app; a quick ⌘Tab flips between your last two windows | the previous app |
-| Tab/⇧Tab, ←/→ | every window in turn | apps; ↓ moves into the windows, ↑ back out |
-| ` (above Tab) | the selected app's windows only | the selected app's windows |
-
-**In both layouts:**
-
-| Ubuntu / GNOME | Task Switcher on macOS |
-|---|---|
-| Popup appears only after 150 ms (`POPUP_DELAY_TIMEOUT`), so a quick Alt+Tab just flips to the previous app | Same, and the delay can be changed in Settings |
-| Shift goes backward | Same |
-| Apps in MRU order, only apps with windows; windows per app in MRU order | Same (apps without windows are optional) |
-| **Q** quits the selected app; **W**/**F4** closes the selected window; **Esc** cancels; **Return**/**Space** confirms | Same, plus **H** hides the app as in the macOS switcher. Letters follow your keyboard layout |
-| Releasing the modifier activates the selection | Same (apps with no windows get the Dock-click "reopen") |
-| Pointer: hover selects (ignored for 500 ms after a key press), click activates, scroll moves the selection, clicking outside cancels | Same |
-| Items shrink to fit the screen, then the list scrolls | Same: icons 96 → 64 → 48 → 32 → 22 px; window previews 160 → 64 pt wide |
-| Dark OSD panel: 28 px radius, 12 px padding, selected tile `rgba(255,255,255,.2)` | Same metrics and Yaru's `#2F2F2F`, on Liquid Glass from macOS 26 |
-| `current-workspace-only` is off: windows on every workspace are listed | Windows on other Spaces are listed too, in the same order from every Space; choosing one switches to its Space and focuses that window |
-
-Small deliberate differences: panels keep 16 pt from the screen edge, the popup appears by default on
-the screen with the active window (GNOME always uses the primary monitor; that is one of the
-options), window previews are 4:3 rather than GNOME's 128 px squares, and the label font is 14 pt
-(GNOME's 11 pt at 96 dpi is 14.67 px).
+- **H** hides the app, as in the macOS switcher.
+- The Apps layout shows the windows immediately. GNOME waits 500 ms.
+- The popup shows on the display with the active window. GNOME uses the primary display.
+- Window previews are 4:3. GNOME uses squares.
+- The panels stay 16 pt from the screen edge.
 
 ## Build and run
 
-Requires macOS 14 or later. The Command Line Tools are enough; Xcode isn't needed.
+You need macOS 14 or later and the Command Line Tools.
+
+1. Make a signing certificate. Do this one time only:
+
+   ```bash
+   scripts/create-signing-identity.sh
+   ```
+
+2. Build the app:
+
+   ```bash
+   scripts/build-app.sh
+   ```
+
+3. Open the app:
+
+   ```bash
+   open "build/Task Switcher.app"
+   ```
+
+Allow two permissions in System Settings › Privacy & Security:
+
+- **Accessibility**, for the shortcut
+- **Screen & System Audio Recording**, for window previews. Without it, the tiles show app icons.
+
+macOS links the permissions to the code signature. The certificate keeps the signature the same, so the permissions stay on after each build. Without it, you must allow the permissions again after each build.
+
+To use a different certificate:
 
 ```bash
-scripts/create-signing-identity.sh   # once: a local signing certificate, so permissions survive rebuilds
+SIGN_IDENTITY="My Developer Certificate" scripts/build-app.sh
 ```
+
+To remove the certificate:
 
 ```bash
-scripts/build-app.sh
+security delete-identity -c "Task Switcher Local Signing" ~/Library/Keychains/login.keychain-db
 ```
+
+To run the unit tests:
 
 ```bash
-open "build/Task Switcher.app"
+scripts/test.sh
 ```
 
-On first launch, macOS asks for two permissions (System Settings › Privacy & Security):
+## Settings
 
-1. **Accessibility**, for the shortcut and for raising windows. Until it's granted, the macOS ⌘Tab
-   keeps working.
-2. **Screen & System Audio Recording**, for the window snapshots. Task Switcher asks for it once Accessibility is on;
-   after you allow it, choose **Quit & Reopen** when macOS offers. Without it, tiles show app icons.
-   Snapshots stay in memory, are never saved, and are taken only while the popup is on screen: a quick
-   ⌘Tab takes none, and nothing is captured in the background. The popup shows the last snapshots
-   until fresh ones arrive.
+Click the menu-bar icon, then **Settings…**. To open Settings, you can also open Task Switcher again.
 
-> macOS remembers both permissions by the app's code signature. `scripts/create-signing-identity.sh`
-> adds a self-signed "Task Switcher Local Signing" certificate to your login keychain, and
-> `scripts/build-app.sh` signs with it whenever it exists, so the permissions survive rebuilds.
-> Without it, builds are ad-hoc signed and you have to allow both again after every rebuild.
+- **Keyboard shortcut**: ⌘Tab or ⌥Tab
+- **Switch between**: windows or apps
+- **Open at login**
+- **Show on**: the display with the active window, the display with the pointer, or the main display
+- **Delay before showing**
+- **Show window previews**
+- **Show in Switcher**: minimized windows, windows on other Spaces, hidden apps, apps with no open windows
 
-Other commands:
+If a permission is missing, Settings shows it at the top.
 
-```bash
-scripts/test.sh                                            # 87 unit tests of the switcher logic and layout
-```
+**Reverse scroll wheel direction** reverses a mouse scroll wheel and does not change the trackpad. The Magic Mouse scrolls like a trackpad, so this setting does not reverse it.
 
-Settings (menu-bar icon › Settings…): keyboard shortcut (⌘Tab or ⌥Tab), windows or apps, open at login,
-which display, delay, window previews, and what to show (minimized windows, other
-Spaces, hidden apps, apps with no open windows). Missing permissions appear at the top with a button to
-System Settings. Launching the app again also opens Settings. **Pause** in the menu hands ⌘Tab back to
-macOS until you choose **Resume**; the menu-bar icon dims while paused.
+**Pause** in the menu gives ⌘Tab back to macOS. The menu-bar icon is dim while Task Switcher is paused. Click **Resume** to use Task Switcher again.
 
-**Mouse › Reverse scroll wheel direction** flips a mouse wheel's scrolling without touching the trackpad,
-which macOS can't do on its own (its Natural scrolling setting covers both). Trackpad events
-carry a gesture phase and a wheel's don't, which is how the two are told apart; the Magic Mouse
-scrolls in gestures too, so it counts as a trackpad. The scroll tap runs only while this is on, and
-it isn't affected by Pause.
+Task Switcher captures previews only while the popup is on screen. It keeps them in memory only.
 
-## Architecture
+## Source
 
-```
-Sources/SwitcherCore/            pure logic, no permissions, fully unit-tested
-  SwitcherModel.swift            app layout: GNOME's AppSwitcherPopup state machine (_select, _keyPressHandler, …)
-  WindowSwitcherModel.swift      window layout: one tile per window, by window recency
-  Layout.swift                   GNOME metrics, icon and preview fitting, thumbnail placement
-  Keymap.swift                   key codes → commands (Tab, `, arrows, Q, W, H, F4, Esc, Return)
-  ScrollEvent.swift              mouse wheel or trackpad, and reversing a scroll event
-  MRUList.swift                  most-recently-used ordering
-Sources/TaskSwitcher/            the app
-  EventTap.swift                 a CGEvent tap on its own thread (keyboard, and mouse scrolling)
-  KeyboardInterceptor.swift      the shortcut; modal while the popup is open
-  WindowInventory.swift          apps + windows via Accessibility; other-Space windows via SkyLight,
-                                 checked through Accessibility so apps' leftover hidden windows stay out
-  WindowMRUTracker.swift         window recency across apps and Spaces, from AX focus notifications
-  Activator.swift                raise/focus windows, activate/hide/quit apps, close windows
-  ThumbnailProvider.swift        ScreenCaptureKit previews, cached
-  SwitcherController.swift       one session at a time, either layout: timers, hover rules, live removal
-  SwitcherViews.swift            the panels, drawn to GNOME's specs, on Liquid Glass or solid; mouse handling
-  PreferencesView.swift          SwiftUI settings window
-  PrivateAPI.swift               _AXUIElementGetWindow, Spaces queries, focusing a window by number,
-                                 ⌘Tab hot-key toggle (all looked up at runtime)
-```
+`Sources/SwitcherCore` has the logic. It needs no permissions and has unit tests.
+
+- `SwitcherModel`, `WindowSwitcherModel`: the Apps and Windows layouts
+- `Layout`: sizes and positions
+- `Keymap`, `ScrollEvent`: key commands and scroll reversal
+
+`Sources/TaskSwitcher` is the app.
+
+- `EventTap`, `KeyboardInterceptor`: keyboard and scroll events
+- `WindowInventory`, `WindowMRUTracker`: the window list and the order of last use
+- `Activator`, `PrivateAPI`: focus, raise, hide, quit and close
+- `ThumbnailProvider`, `SwitcherViews`, `SwitcherController`: previews, panels and the switcher session
+- `PreferencesView`: Settings
+
+The source has no comments. Names and tests explain the code.
 
 ## Limitations
 
-- **Overriding ⌘Tab** uses a private call to switch the Dock's own ⌘Tab, ⇧⌘Tab and ⌘` off while Task
-  Switcher is running and catching keys (not while paused or before Accessibility is granted). Quitting,
-  pausing, or `kill`/logout turns them back on. Only a crash leaves them off: relaunch Task Switcher and
-  quit it, or log out, to get them back.
-- **Windows on other Spaces** rely on private calls. They're found through SkyLight. Apps leave them out
-  of their Accessibility window lists, so Task Switcher looks each one's Accessibility element up by number,
-  as AltTab does. The lookup is cached, and up to 80 ms the first time a window is seen.
-- **Window history** starts from the stacking order on the current Space when Task Switcher launches.
-  Windows you haven't used since come after the ones you have.
-- **Secure input** (password fields) blocks all keyboard event taps, so the shortcut does nothing while
-  secure input is on.
-- **Screenshots** in `docs/` were made with preview tools that have since been removed to keep the
-  code small, so they can't be redrawn from this source.
-- **Not yet verified on a real screen:** mouse interaction. Verified: keyboard flow, popup timing, quick
-  switch, Esc and ⌘`, and switching between two windows of one app and to a window on another Space,
-  all using synthetic key events against the running app.
-- Not implemented: GNOME's Alt+Esc (cycle windows without a popup).
+- Private macOS calls turn the macOS ⌘Tab off and find windows on other Spaces. After a crash, the macOS ⌘Tab stays off. To get it back, open and quit Task Switcher.
+- The first search for a window on another Space can take 80 ms.
+- At launch, the window order comes from the window stack on the current Space.
+- Password fields block the shortcut.
+- The pointer is not tested on a real screen.
+- GNOME Alt+Esc is not available.
 
-## Research
+Similar apps: [AltTab](https://github.com/lwouis/alt-tab-macos), [Contexts](https://contexts.co/), [Witch](https://manytricks.com/witch/), [DockDoor](https://github.com/ejbills/DockDoor).
 
-### Contexts (contexts.co)
+## License
 
-Contexts 3.9 costs $9.99. Its last release (3.9.0, Aug 2022) added Apple Silicon support, and the site
-lists Ventura, Sonoma and Sequoia. It is **window**-oriented rather than app-oriented:
-
-- An auto-hiding **sidebar** lists windows grouped by Space.
-- A **⌘Tab/⌥Tab panel** lists windows in last-active order. It shows after a short delay, starts on the
-  second item, and acts on release. **⌘`** limits it to the frontmost app.
-- **Search** (⌃Space) does fuzzy matching. **Fast Search** lets you hold Fn and type 1–2 letters.
-- **Actions** in the panel: ⌘W, ⌘Q, ⌘M, ⌘H.
-- Other features: per-switcher settings, filtering by Space, a trackpad gesture switcher, and
-  numbered shortcuts.
-- It needs Accessibility only.
-
-Task Switcher borrows its menu-bar form, the window-per-tile list, the delay-then-release flow, the
-in-switcher Q/W/H actions and "relaunch opens settings". Its visuals and keys follow Ubuntu instead.
-
-### Existing tools
-
-No macOS app reproduces GNOME's grouped app switcher with drop-down window previews; the projects
-that mention GNOME target Linux or Windows. What exists:
-
-| Tool | Type | Model | Notes |
-|---|---|---|---|
-| macOS ⌘Tab + ⌘` | built-in | apps; windows of the front app | No previews in the switcher itself |
-| [AltTab](https://github.com/lwouis/alt-tab-macos) | open source (GPL-3) | windows (Windows-style) | The most popular free option, ⌥Tab by default; version 11 added paid Pro features ([ifun.de](https://www.ifun.de/alttab-fuer-macos-version-11-fuehrt-kostenpflichtige-pro-funktionen-ein-280849/)). The natural base for a GNOME-style mode upstream |
-| [Contexts](https://contexts.co/) | paid, $9.99 | windows, sidebar, search | No release since 2022 |
-| [Witch](https://manytricks.com/witch/) | paid, $14 | apps/windows/tabs, configurable | Several switchers with their own sort order, plus search |
-| [DockDoor](https://github.com/ejbills/DockDoor) | open source (GPL-3) | Dock hover previews + alt-tab-style switcher | Swift/SwiftUI |
-| [HyperSwitch](https://alternativeto.net/software/hyperswitch/) | free | windows | Status unclear (dev builds) |
-| [Cyclist](https://github.com/pszypowicz/cyclist) | open source | apps, vertical text list, MRU | Replaces ⌘Tab; macOS 26+ |
-| [Switch](https://github.com/Sanyam-G/switch) | open source | windows; ⌥` for the same app | macOS 14+ |
-| [alttab-macos](https://dev.to/sergio_farfn_b071cafc7ed/i-built-a-windows-style-alttab-window-switcher-for-macos-in-pure-swift-4pp7) | open source (MIT) | windows | Small pure-Swift/AppKit rewrite with a non-activating panel |
-| [tab](https://github.com/zeus-12/tab) | open source | windows | Swift alt-tab alternative |
-| [Hammerspoon AppWindowSwitcher](https://hammerspoon.org/Spoons/AppWindowSwitcher.html) | Lua spoon | app-aware, keyboard-driven | Scriptable, no GUI |
-| [Raycast Switch Windows](https://www.raycast.com/changelog/macos-v1/1-19-0.md) | launcher command | searchable window list | Plus extensions such as [App Hopper](https://www.raycast.com/chenghsj/app-hopper-window-and-tab-switcher) |
-| [Classic App Switcher](https://extensions.gnome.org/extension/8849/classic-app-switcher/), [gala-alt-tab-plus](https://github.com/markstory/gala-alt-tab-plus), [MacAppSwitcher](https://github.com/hdlx/MacAppSwitcher) | GNOME / elementary / Windows | the reverse direction | Mac-style switching on other desktops, or GNOME-style on Windows |
-
-Sources: [contexts.co](https://contexts.co/), [Contexts changelog](https://contexts.co/whats-new/),
-[GNOME Shell source](https://github.com/GNOME/gnome-shell) (`js/ui/altTab.js`, `js/ui/switcherPopup.js`,
-`data/theme/gnome-shell-sass/`), [Yaru theme](https://github.com/ubuntu/yaru),
-[AlternativeTo](https://alternativeto.net/software/alttab/), [MakeUseOf](https://www.makeuseof.com/tag/mac-app-switchers/).
+CC0 1.0 Universal. See [LICENSE](LICENSE).

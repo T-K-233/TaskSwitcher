@@ -2,7 +2,6 @@ import CoreGraphics
 import Testing
 @testable import SwitcherCore
 
-/// Apps in MRU order: 0 is the frontmost app. `windows[i]` is how many windows app i has.
 private func makeModel(_ windows: [Int]) -> SwitcherModel {
     SwitcherModel(apps: windows.enumerated().map { index, count in
         AppItem(pid: Int32(100 + index), name: "App \(index)",
@@ -16,7 +15,7 @@ struct InitialSelectionTests {
         var model = makeModel([1, 1, 1])
         model.initialSelection(binding: .switchApplications, backward: false)
         #expect(model.selectedIndex == 1)
-        #expect(model.currentWindow == -1)
+        #expect(model.currentWindow == SwitcherModel.noWindowChosen)
         #expect(!model.thumbnailsVisible)
         #expect(model.activationTarget == .app(pid: 101, topWindowID: 1010))
     }
@@ -67,7 +66,7 @@ struct InitialSelectionTests {
     @Test func altAboveTabOnAWindowlessAppDoesNotCrash() {
         var model = makeModel([0, 1])
         model.initialSelection(binding: .switchGroup, backward: false)
-        #expect(model.currentWindow == -1)
+        #expect(model.currentWindow == SwitcherModel.noWindowChosen)
         #expect(!model.thumbnailsVisible)
     }
 }
@@ -114,7 +113,7 @@ struct KeyboardTests {
         #expect(model.currentWindow == 1)
         _ = model.handle(.left)
         _ = model.handle(.left)
-        #expect(model.currentWindow == 2)  // wraps
+        #expect(model.currentWindow == 2)
         #expect(model.activationTarget == .window(pid: 101, windowID: 1012))
     }
 
@@ -125,7 +124,7 @@ struct KeyboardTests {
         _ = model.handle(.up)
         #expect(!model.thumbnailsVisible)
         #expect(!model.thumbnailsFocused)
-        #expect(model.currentWindow == -1)
+        #expect(model.currentWindow == SwitcherModel.noWindowChosen)
         #expect(model.activationTarget == .app(pid: 101, topWindowID: 1010))
     }
 
@@ -177,7 +176,7 @@ struct KeyboardTests {
         let result7 = model.handle(.other)
         #expect(result7 == .ignored)
         let result8 = model.handle(.up)
-        #expect(result8 == .ignored)  // up does nothing while the app list has focus
+        #expect(result8 == .ignored)
     }
 }
 
@@ -224,7 +223,7 @@ struct MouseTests {
         #expect(model.thumbnailsFocused && model.currentWindow == 2)
         let result13 = model.hoverWindow(at: 2)
         #expect(!result13)
-        model.select(0)  // one window: no thumbnail list to hover
+        model.select(0)
         let result14 = model.hoverWindow(at: 0)
         #expect(!result14)
     }
@@ -261,7 +260,7 @@ struct LiveChangeTests {
     @Test func removingAnEarlierAppKeepsTheSelection() {
         var model = makeModel([1, 1, 1])
         model.initialSelection(binding: .switchApplications, backward: false)
-        _ = model.handle(.right)  // App 2
+        _ = model.handle(.right)
         let result17 = model.removeApp(pid: 100)
         #expect(result17)
         #expect(model.selectedApp?.pid == 102)
@@ -286,7 +285,7 @@ struct LiveChangeTests {
         var model = makeModel([1, 3])
         model.initialSelection(binding: .switchApplications, backward: false)
         _ = model.handle(.down)
-        _ = model.handle(.left)  // window 2 (last)
+        _ = model.handle(.left)
         let result20 = model.removeWindow(pid: 101, windowID: 1012, dropAppWhenEmpty: true)
         #expect(result20)
         #expect(model.currentWindow == 1)
@@ -311,7 +310,7 @@ struct ArrowTests {
         #expect(model.arrowState(for: 1) == .bright)
         #expect(model.arrowState(for: 2) == .dim)
         model.select(0, window: 0)
-        #expect(model.arrowState(for: 0) == .dim)  // single window, thumbnails focused
+        #expect(model.arrowState(for: 0) == .dim)
     }
 }
 
@@ -322,7 +321,7 @@ struct LayoutTests {
     @Test func fewAppsUseFullSizeIcons() {
         let layout = AppStripLayout.compute(itemCount: 5, in: screen)
         #expect(layout.iconSize == 96)
-        let expectedSide: CGFloat = 96 + 2 * 6 + 6 + 18  // icon + padding + spacing + label
+        let expectedSide: CGFloat = 96 + 2 * 6 + 6 + 18
         #expect(layout.itemSide == expectedSide)
         #expect(abs(layout.panelFrame.midX - screen.midX) <= 1)
         #expect(abs(layout.panelFrame.midY - screen.midY) <= 1)
@@ -377,7 +376,7 @@ struct KeymapTests {
     @Test func specialKeys() {
         #expect(Keymap.command(keyCode: KeyCode.tab, character: "\t", shift: false) == .switchApplications(backward: false))
         #expect(Keymap.command(keyCode: KeyCode.tab, character: "\t", shift: true) == .switchApplications(backward: true))
-        #expect(Keymap.command(keyCode: KeyCode.grave, character: "`", shift: false) == .switchGroup(backward: false))
+        #expect(Keymap.command(keyCode: KeyCode.ansiGrave, character: "`", shift: false) == .switchGroup(backward: false))
         #expect(Keymap.command(keyCode: KeyCode.isoSection, character: "§", shift: true) == .switchGroup(backward: true))
         #expect(Keymap.command(keyCode: KeyCode.escape, character: nil, shift: false) == .cancel)
         #expect(Keymap.command(keyCode: KeyCode.space, character: " ", shift: false) == .confirm)
@@ -386,11 +385,10 @@ struct KeymapTests {
     }
 
     @Test func lettersFollowTheLayout() {
-        // AZERTY: the key at the ANSI "A" position (code 0) types "q".
         #expect(Keymap.command(keyCode: 0, character: "q", shift: false) == .quitApp)
-        #expect(Keymap.command(keyCode: KeyCode.q, character: "a", shift: false) == .other)
-        #expect(Keymap.command(keyCode: KeyCode.w, character: nil, shift: false) == .closeWindow)
-        #expect(Keymap.command(keyCode: KeyCode.q, character: "Q", shift: true) == .quitApp)
+        #expect(Keymap.command(keyCode: KeyCode.ansiQ, character: "a", shift: false) == .other)
+        #expect(Keymap.command(keyCode: KeyCode.ansiW, character: nil, shift: false) == .closeWindow)
+        #expect(Keymap.command(keyCode: KeyCode.ansiQ, character: "Q", shift: true) == .quitApp)
     }
 }
 

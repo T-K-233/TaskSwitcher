@@ -1,13 +1,4 @@
 #!/bin/bash
-# Builds "build/Task Switcher.app" from the Swift package.
-#
-#   scripts/build-app.sh                 # release build
-#   SIGN_IDENTITY="My Dev Cert" scripts/build-app.sh
-#
-# macOS ties the Accessibility and Screen Recording permissions to the app's code signature. An
-# ad-hoc signature changes on every build, so the permissions would be lost on each rebuild. With the
-# identity from scripts/create-signing-identity.sh (used automatically when present) or any other
-# stable one, they survive rebuilds.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -20,7 +11,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/TaskSwitcher" "$APP/Contents/MacOS/TaskSwitcher"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
-cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"  # drawn by scripts/make-icon.swift
+cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
 LOCAL_IDENTITY="Task Switcher Local Signing"
 IDENTITY="${SIGN_IDENTITY:-}"

@@ -8,9 +8,9 @@ let package = Package(
         .executable(name: "TaskSwitcher", targets: ["TaskSwitcher"]),
     ],
     targets: [
-        // Pure, permission-free logic: selection state machine, layout math, key mapping, MRU.
+
         .target(name: "SwitcherCore"),
-        // The menu-bar app: event tap, Accessibility window inventory, ScreenCaptureKit previews, AppKit UI.
+
         .executableTarget(
             name: "TaskSwitcher",
             dependencies: ["SwitcherCore"],

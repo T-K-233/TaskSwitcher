@@ -20,7 +20,6 @@ private struct Amounts: Equatable {
     }
 }
 
-/// Events are only created, never posted.
 private func scroll(_ units: CGScrollEventUnit, vertical: Int32, horizontal: Int32) -> CGEvent {
     CGEvent(scrollWheelEvent2Source: nil, units: units, wheelCount: 2, wheel1: vertical, wheel2: horizontal, wheel3: 0)!
 }

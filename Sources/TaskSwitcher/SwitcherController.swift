@@ -1,8 +1,6 @@
 import AppKit
 import SwitcherCore
 
-/// A borderless, non-activating, full-screen panel: it takes clicks and hovers without stealing
-/// focus from the app you are switching away from.
 final class SwitcherPanel: NSPanel {
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
@@ -24,33 +22,30 @@ final class SwitcherPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-/// Runs one switcher session at a time, the way GNOME's switcher popups do: the window list is
-/// captured when the shortcut is pressed, the popup appears after a short delay, and releasing the
-/// modifier activates the selection. A session uses either layout: one tile per window
-/// (`WindowSwitcherModel`) or one icon per app with its windows underneath (`SwitcherModel`).
 final class SwitcherController: KeyboardInterceptorDelegate, SwitcherViewDelegate {
     private enum Timing {
-        static let disableHover: TimeInterval = 0.5     // DISABLE_HOVER_TIMEOUT
-        static let appIconHover: TimeInterval = 0.2     // APP_ICON_HOVER_TIMEOUT
-        static let fadeOut: TimeInterval = 0.1          // POPUP_FADE_OUT_TIME
+        static let disableHover: TimeInterval = 0.5
+        static let appIconHover: TimeInterval = 0.2
+        static let fadeOut: TimeInterval = 0.1
+        static let closedWindowChecks: [TimeInterval] = [0.25, 0.75, 1.5]
     }
+
+    private static let noSelectionSeen = -1
+    private static let defaultBackingScale: CGFloat = 2
 
     let inventory: WindowInventory
     let thumbnails = ThumbnailProvider()
     let settings: AppSettings
     weak var interceptor: KeyboardInterceptor?
-
     private var panel: SwitcherPanel?
     private var rootView: SwitcherRootView?
-
-    // Session state; `model` is non-nil while a session is open.
     private var model: (any SwitcherState)?
     private var appModel: SwitcherModel? { model as? SwitcherModel }
     private var windowModel: WindowSwitcherModel? { model as? WindowSwitcherModel }
     private var refs: [WindowKey: WindowRef] = [:]
     private var icons: [Int32: NSImage] = [:]
     private var popupVisible = false
-    private var lastSelectionSerial = -1
+    private var lastSelectionSerial = noSelectionSeen
     private var mouseActive = false
     private var pendingHoverIndex: Int?
     private var popupTimer: Timer?
@@ -69,8 +64,6 @@ final class SwitcherController: KeyboardInterceptorDelegate, SwitcherViewDelegat
             self?.appTerminated(app.processIdentifier)
         }
     }
-
-    // MARK: - KeyboardInterceptorDelegate
 
     func interceptorDidTrigger(_ binding: SwitcherBinding, backward: Bool) {
         if model != nil {
@@ -91,40 +84,21 @@ final class SwitcherController: KeyboardInterceptorDelegate, SwitcherViewDelegat
         finish()
     }
 
-    // MARK: - Session
-
     func begin(binding: SwitcherBinding, backward: Bool) {
         let snapshot = inventory.snapshot(options: settings.inventoryOptions)
         guard !snapshot.apps.isEmpty else {
             interceptor?.endSession()
             return
         }
-        switch settings.layout {
-        case .windows:
-            var newModel = WindowSwitcherModel(apps: snapshot.apps, windowOrder: snapshot.windowOrder)
-            let first = newModel.tiles.first
-            newModel.firstTileIsCurrent = first?.pid == snapshot.frontmostPID
-                && (snapshot.currentWindowID == nil || first?.windowID == snapshot.currentWindowID)
-            newModel.initialSelection(binding: binding, backward: backward)
-            model = newModel
-        case .apps:
-            var newModel = SwitcherModel(apps: snapshot.apps)
-            newModel.firstAppIsCurrent = snapshot.apps.first?.pid == snapshot.frontmostPID
-            newModel.initialSelection(binding: binding, backward: backward)
-            model = newModel
-        }
+        model = makeModel(snapshot: snapshot, binding: binding, backward: backward)
         refs = snapshot.refs
         thumbnails.retainOnly(Set(snapshot.apps.flatMap { $0.windows.map(\.id) }))
-        icons = [:]
-        for app in snapshot.apps {
-            icons[app.pid] = NSRunningApplication(processIdentifier: app.pid)?.icon
-        }
+        icons = Dictionary(uniqueKeysWithValues: snapshot.apps.map { ($0.pid, NSRunningApplication(processIdentifier: $0.pid)?.icon) })
+            .compactMapValues { $0 }
         popupVisible = false
-        lastSelectionSerial = -1
-
+        lastSelectionSerial = Self.noSelectionSeen
         preparePanel()
         disableHover()
-        // A quick ⌘Tab never flashes the popup (POPUP_DELAY_TIMEOUT).
         let delay = settings.popupDelay
         if delay > 0 {
             popupTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in self?.showImmediately() }
@@ -132,6 +106,23 @@ final class SwitcherController: KeyboardInterceptorDelegate, SwitcherViewDelegat
             showImmediately()
         }
         modelDidChange()
+    }
+
+    private func makeModel(snapshot: InventorySnapshot, binding: SwitcherBinding, backward: Bool) -> any SwitcherState {
+        switch settings.layout {
+        case .windows:
+            var newModel = WindowSwitcherModel(apps: snapshot.apps, windowOrder: snapshot.windowOrder)
+            let first = newModel.tiles.first
+            newModel.firstTileIsCurrent = first?.pid == snapshot.frontmostPID
+                && (snapshot.currentWindowID == nil || first?.windowID == snapshot.currentWindowID)
+            newModel.initialSelection(binding: binding, backward: backward)
+            return newModel
+        case .apps:
+            var newModel = SwitcherModel(apps: snapshot.apps)
+            newModel.firstAppIsCurrent = snapshot.apps.first?.pid == snapshot.frontmostPID
+            newModel.initialSelection(binding: binding, backward: backward)
+            return newModel
+        }
     }
 
     private func handle(_ command: SwitcherCommand) {
@@ -147,7 +138,7 @@ final class SwitcherController: KeyboardInterceptorDelegate, SwitcherViewDelegat
             break
         case .quitApp(let pid):
             showImmediately()
-            Activator.quit(pid: pid)  // the icon goes away when the app actually terminates
+            Activator.quit(pid: pid)
         case .hideApp(let pid):
             showImmediately()
             Activator.hide(pid: pid)
@@ -161,7 +152,6 @@ final class SwitcherController: KeyboardInterceptorDelegate, SwitcherViewDelegat
         }
     }
 
-    /// Activate the selection and close (`AppSwitcherPopup._finish`).
     func finish() {
         guard let current = model, let target = current.activationTarget else {
             dismiss()
@@ -172,7 +162,6 @@ final class SwitcherController: KeyboardInterceptorDelegate, SwitcherViewDelegat
         perform(target, apps: apps)
     }
 
-    /// Close without switching (`fadeAndDestroy`).
     func dismiss() {
         [popupTimer, hoverTimer, mouseTimer].forEach { $0?.invalidate() }
         popupTimer = nil
@@ -212,8 +201,6 @@ final class SwitcherController: KeyboardInterceptorDelegate, SwitcherViewDelegat
         }
     }
 
-    // MARK: - Panel
-
     private func preparePanel() {
         let screen = targetScreen()
         let panel = self.panel ?? SwitcherPanel()
@@ -224,14 +211,13 @@ final class SwitcherController: KeyboardInterceptorDelegate, SwitcherViewDelegat
             self.panel = panel
             rootView = root
         }
-        fadeSerial += 1  // cancel a fade-out still running from the last session
+        fadeSerial += 1
         panel.setFrame(screen.frame, display: false)
         root.frame = CGRect(origin: .zero, size: screen.frame.size)
         let visible = screen.visibleFrame
         root.layoutBounds = CGRect(x: visible.minX - screen.frame.minX,
                                    y: screen.frame.maxY - visible.maxY,
                                    width: visible.width, height: visible.height)
-        // Dark glass under the white OSD text, whatever the system appearance.
         panel.appearance = NSAppearance(named: .darkAqua)
     }
 
@@ -259,7 +245,6 @@ final class SwitcherController: KeyboardInterceptorDelegate, SwitcherViewDelegat
         }
     }
 
-    /// After every model change: fetch the newly selected app's previews and redraw.
     private func modelDidChange() {
         guard let model else { return }
         if model.selectionSerial != lastSelectionSerial {
@@ -269,15 +254,12 @@ final class SwitcherController: KeyboardInterceptorDelegate, SwitcherViewDelegat
         render()
     }
 
-    /// Captures the previews the popup shows: every window in the window layout, the selected
-    /// app's windows in the app layout. Only once the popup is on screen, so a quick ⌘Tab captures
-    /// nothing; until fresh captures arrive the popup shows the last ones.
     private func prefetchThumbnails() {
         guard popupVisible, settings.windowPreviews, let model else { return }
         let windows = appModel.map { $0.selectedApp?.windows ?? [] } ?? model.apps.flatMap(\.windows)
         let ids = windows.filter { !$0.isMinimized }.map(\.id)
         guard !ids.isEmpty else { return }
-        let scale = panel?.screen?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        let scale = panel?.screen?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? Self.defaultBackingScale
         thumbnails.request(ids, maxSize: SwitcherMetrics.gnome.thumbnailSize, scale: scale) { [weak self] in
             self?.rootView?.refreshThumbnails()
         }
@@ -294,22 +276,20 @@ final class SwitcherController: KeyboardInterceptorDelegate, SwitcherViewDelegat
         case .pointerScreen:
             return pointerScreen
         case .activeScreen:
-            // The screen holding the frontmost app's frontmost window.
-            guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-                  let window = CGWindowInfo.list([.optionOnScreenOnly, .excludeDesktopElements])
-                    .first(where: { $0.pid == pid && $0.layer == 0 }),
-                  let primaryHeight = screens.first?.frame.height
-            else { return pointerScreen }
-            // Window server coordinates have a top-left origin on the primary display.
-            let center = CGPoint(x: window.bounds.midX, y: primaryHeight - window.bounds.midY)
-            return screens.first { NSMouseInRect(center, $0.frame, false) } ?? pointerScreen
+            return screenOfFrontmostWindow(screens: screens) ?? pointerScreen
         }
     }
 
-    // MARK: - Hover
+    private func screenOfFrontmostWindow(screens: [NSScreen]) -> NSScreen? {
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+              let window = CGWindowInfo.list([.optionOnScreenOnly, .excludeDesktopElements])
+                .first(where: { $0.pid == pid && $0.isNormalLayer }),
+              let primaryScreenHeight = screens.first?.frame.height
+        else { return nil }
+        let centerInAppKitCoordinates = CGPoint(x: window.bounds.midX, y: primaryScreenHeight - window.bounds.midY)
+        return screens.first { NSMouseInRect(centerInAppKitCoordinates, $0.frame, false) }
+    }
 
-    /// GNOME ignores the pointer for 500 ms after the popup opens and after each key press, so a
-    /// pointer that happens to sit over the popup does not steal the selection.
     private func disableHover() {
         mouseActive = false
         mouseTimer?.invalidate()
@@ -331,8 +311,6 @@ final class SwitcherController: KeyboardInterceptorDelegate, SwitcherViewDelegat
         hoverTimer?.invalidate()
         pendingHoverIndex = nil
         if current.thumbnailsVisible {
-            // With thumbnails open, wait a moment so moving the pointer down to them does not
-            // select the apps it crosses (APP_ICON_HOVER_TIMEOUT).
             pendingHoverIndex = index
             hoverTimer = Timer.scheduledTimer(withTimeInterval: Timing.appIconHover, repeats: false) { [weak self] _ in
                 guard let self else { return }
@@ -359,8 +337,6 @@ final class SwitcherController: KeyboardInterceptorDelegate, SwitcherViewDelegat
         model = current
         modelDidChange()
     }
-
-    // MARK: - Clicks and scrolling
 
     func switcherViewClickItem(_ index: Int) {
         let action: SwitcherAction
@@ -395,8 +371,6 @@ final class SwitcherController: KeyboardInterceptorDelegate, SwitcherViewDelegat
         modelDidChange()
     }
 
-    // MARK: - Live changes
-
     private func appTerminated(_ pid: pid_t) {
         guard var current = model, current.apps.contains(where: { $0.pid == pid }) else { return }
         let keepOpen = current.removeApp(pid: pid)
@@ -404,12 +378,10 @@ final class SwitcherController: KeyboardInterceptorDelegate, SwitcherViewDelegat
         keepOpen ? modelDidChange() : dismiss()
     }
 
-    /// Presses the close button, then drops the thumbnail once the window is really gone (the app
-    /// may first ask to save changes).
     private func closeWindow(pid: pid_t, windowID: CGWindowID) {
         guard let ref = refs[WindowKey(pid: pid, windowID: windowID)] else { return }
         Activator.close(ref) { [weak self] in
-            for delay in [0.25, 0.75, 1.5] {
+            for delay in Timing.closedWindowChecks {
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
                     guard let self, var current = self.model, !self.inventory.windowStillExists(ref) else { return }
                     let keepOpen = current.removeWindow(pid: pid, windowID: windowID,

@@ -2,8 +2,6 @@ import CoreGraphics
 import Testing
 @testable import SwitcherCore
 
-/// Apps in MRU order: 0 is the frontmost app. `windows[i]` is how many windows app i has.
-/// Window ids are pid * 10 + index, so app 1's first window is 1010.
 private func makeApps(_ windows: [Int]) -> [AppItem] {
     windows.enumerated().map { index, count in
         AppItem(pid: Int32(100 + index), name: "App \(index)",
@@ -42,12 +40,11 @@ struct WindowHistoryTests {
 
     @Test func windowsMissingFromTheHistoryFollowGroupedByApp() {
         let model = WindowSwitcherModel(apps: makeApps([2, 2, 0]), windowOrder: [1011, 9999, 1000])
-        // 9999 is unknown and skipped; app 2 has no windows and still gets a tile.
+
         #expect(model.tiles.map(\.windowID) == [1011, 1000, 1001, 1010, nil])
     }
 
     @Test func aQuickSwitchThenAnotherGoesBack() {
-        // After ⌘Tab from A to B the history is B, A, …: the next ⌘Tab returns to A.
         var first = WindowSwitcherModel(apps: makeApps([2]), windowOrder: [1000, 1001])
         first.initialSelection(binding: .switchApplications, backward: false)
         #expect(first.selectedTile?.windowID == 1001)
@@ -57,7 +54,6 @@ struct WindowHistoryTests {
     }
 
     @Test func commandAboveTabPicksTheCurrentAppsMostRecentOtherWindow() {
-        // App 1 is current (its window 1012 is first); its next most recent window is 1010.
         var model = WindowSwitcherModel(apps: makeApps([1, 3]), windowOrder: [1012, 1000, 1010, 1011])
         model.initialSelection(binding: .switchGroup, backward: false)
         #expect(model.selectedTile?.windowID == 1010)
@@ -86,7 +82,6 @@ struct WindowHistoryTests {
 @Suite("Window layout: opening")
 struct WindowInitialSelectionTests {
     @Test func commandTabSelectsThePreviousWindowEvenInTheSameApp() {
-        // Two windows of app 0 used last, in that order: ⌘Tab goes back to the other one.
         var model = WindowSwitcherModel(apps: makeApps([2, 1]), windowOrder: [1000, 1001, 1010])
         model.initialSelection(binding: .switchApplications, backward: false)
         #expect(model.selectedIndex == 1)
@@ -180,13 +175,13 @@ struct WindowKeyboardTests {
 
     @Test func aboveTabCyclesWithinTheSelectedApp() {
         var model = makeWindows([1, 3, 1])
-        model.select(2)  // tiles: 0 = app 0; 1, 2, 3 = app 1's windows; 4 = app 2
+        model.select(2)
         let result1 = model.handle(.switchGroup(backward: false))
         #expect(result1 == .updated)
         #expect(model.selectedIndex == 3)
         let result2 = model.handle(.switchGroup(backward: false))
         #expect(result2 == .updated)
-        #expect(model.selectedIndex == 1)  // wrapped to app 1's first window, not on to app 2
+        #expect(model.selectedIndex == 1)
         let result3 = model.handle(.switchGroup(backward: true))
         #expect(result3 == .updated)
         #expect(model.selectedIndex == 3)
@@ -272,7 +267,7 @@ struct WindowMouseTests {
 struct WindowLiveChangeTests {
     @Test func closingAnotherWindowKeepsTheSelectedOne() {
         var model = makeWindows([2, 2])
-        model.select(3)  // app 1, window 1
+        model.select(3)
         let keepOpen = model.removeWindow(pid: 100, windowID: 1000, dropAppWhenEmpty: true)
         #expect(keepOpen)
         #expect(model.tiles.count == 3)
@@ -282,7 +277,7 @@ struct WindowLiveChangeTests {
 
     @Test func closingTheSelectedWindowSelectsTheNextTile() {
         var model = makeWindows([1, 3])
-        model.select(2)  // app 1, window 1
+        model.select(2)
         let keepOpen = model.removeWindow(pid: 101, windowID: 1011, dropAppWhenEmpty: true)
         #expect(keepOpen)
         #expect(model.selectedTile?.windowID == 1012)
@@ -308,7 +303,7 @@ struct WindowLiveChangeTests {
 
     @Test func quittingAnAppRemovesAllItsTiles() {
         var model = makeWindows([1, 3, 1])
-        model.select(4)  // app 2's window
+        model.select(4)
         let keepOpen = model.removeApp(pid: 101)
         #expect(keepOpen)
         #expect(model.tiles.count == 2)
@@ -403,7 +398,7 @@ struct WindowLayoutTests {
 @Suite("Key mapping: H")
 struct HideKeyTests {
     @Test func hHides() {
-        #expect(Keymap.command(keyCode: KeyCode.h, character: "h", shift: false) == .hideApp)
-        #expect(Keymap.command(keyCode: KeyCode.h, character: nil, shift: false) == .hideApp)
+        #expect(Keymap.command(keyCode: KeyCode.ansiH, character: "h", shift: false) == .hideApp)
+        #expect(Keymap.command(keyCode: KeyCode.ansiH, character: nil, shift: false) == .hideApp)
     }
 }

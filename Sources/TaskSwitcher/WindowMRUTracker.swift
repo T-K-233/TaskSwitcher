@@ -1,16 +1,6 @@
 import AppKit
 import SwitcherCore
 
-/// Window recency across all apps and Spaces: the window list GNOME keeps (`get_tab_list`), which
-/// macOS doesn't expose. Without it, windows could only be ordered by stacking on the current Space,
-/// so after switching Spaces, or between two windows of one app, the order no longer matched use.
-///
-/// Updated from three sources:
-/// - an app becoming active (its focused window is touched);
-/// - Accessibility focus notifications from every app, which catch switching between windows of
-///   the same app (a click, ⌘`, the Window menu);
-/// - the switcher itself, right when it activates a window, so a second quick ⌘Tab is never ahead
-///   of the notifications.
 final class WindowMRUTracker {
     private(set) var list = MRUList<CGWindowID>()
     private var observers: [pid_t: AXObserver] = [:]
@@ -18,8 +8,6 @@ final class WindowMRUTracker {
     private var started = false
 
     init() {
-        // Until focus changes are seen, the current Space's stacking order (front to back) is the
-        // best guess at recency.
         list = MRUList(CGWindowInfo.list([.optionOnScreenOnly, .excludeDesktopElements])
             .filter(\.looksLikeDocumentWindow)
             .map(\.id))
@@ -29,43 +17,33 @@ final class WindowMRUTracker {
         workspaceObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
     }
 
-    /// Needs the Accessibility permission; call once it is granted.
     func start() {
         guard !started else { return }
         started = true
         for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
             observe(app.processIdentifier)
         }
-        let center = NSWorkspace.shared.notificationCenter
-        func app(_ note: Notification) -> NSRunningApplication? {
-            note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        onWorkspace(NSWorkspace.didLaunchApplicationNotification) { [weak self] app in
+            if let app, app.activationPolicy == .regular { self?.observe(app.processIdentifier) }
         }
-        workspaceObservers.append(center.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] note in
-            if let app = app(note), app.activationPolicy == .regular { self?.observe(app.processIdentifier) }
-        })
-        workspaceObservers.append(center.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] note in
-            if let app = app(note) { self?.stopObserving(app.processIdentifier) }
-        })
-        workspaceObservers.append(center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
-            guard let app = app(note) else { return }
-            // Apps that became regular after launching (or weren't ready to be observed) are picked
-            // up the first time they come to the front.
+        onWorkspace(NSWorkspace.didTerminateApplicationNotification) { [weak self] app in
+            if let app { self?.stopObserving(app.processIdentifier) }
+        }
+        onWorkspace(NSWorkspace.didActivateApplicationNotification) { [weak self] app in
+            guard let app else { return }
             self?.observe(app.processIdentifier)
             self?.touchFocusedWindow(of: app.processIdentifier)
-        })
-        // Switching Spaces focuses a window there, but sends no activation when the same app is in
-        // front on both Spaces.
-        workspaceObservers.append(center.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            if let front = NSWorkspace.shared.frontmostApplication?.processIdentifier { self?.touchFocusedWindow(of: front) }
-        })
-        if let front = NSWorkspace.shared.frontmostApplication?.processIdentifier { touchFocusedWindow(of: front) }
+        }
+        onWorkspace(NSWorkspace.activeSpaceDidChangeNotification) { [weak self] _ in
+            self?.touchFrontmostAppsFocusedWindow()
+        }
+        touchFrontmostAppsFocusedWindow()
     }
 
     func touch(_ id: CGWindowID) {
         list.touch(id)
     }
 
-    /// Marks the app's focused window as just used and returns its id.
     @discardableResult
     func touchFocusedWindow(of pid: pid_t) -> CGWindowID? {
         let (raw, error) = AX.copy(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute)
@@ -75,7 +53,15 @@ final class WindowMRUTracker {
         return id
     }
 
-    // MARK: - Accessibility notifications
+    private func onWorkspace(_ name: Notification.Name, perform: @escaping (NSRunningApplication?) -> Void) {
+        workspaceObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { note in
+            perform(note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
+        })
+    }
+
+    private func touchFrontmostAppsFocusedWindow() {
+        if let front = NSWorkspace.shared.frontmostApplication?.processIdentifier { touchFocusedWindow(of: front) }
+    }
 
     private func observe(_ pid: pid_t) {
         guard observers[pid] == nil, pid != ProcessInfo.processInfo.processIdentifier else { return }
@@ -83,10 +69,10 @@ final class WindowMRUTracker {
         guard AXObserverCreate(pid, windowFocusCallback, &created) == .success, let observer = created else { return }
         let appElement = AXUIElementCreateApplication(pid)
         let refcon = Unmanaged.passUnretained(self).toOpaque()
-        let added = [kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification].filter {
+        let subscribed = [kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification].filter {
             AXObserverAddNotification(observer, appElement, $0 as CFString, refcon) == .success
         }
-        guard !added.isEmpty else { return }  // not ready yet; retried on its next activation
+        guard !subscribed.isEmpty else { return }
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
         observers[pid] = observer
     }
@@ -99,10 +85,8 @@ final class WindowMRUTracker {
     fileprivate func windowFocused(_ element: AXUIElement) {
         var pid: pid_t = 0
         AXUIElementGetPid(element, &pid)
-        // Background apps also move focus between their own windows; only the frontmost app's
-        // focus is the user's. (Activation itself is handled by the workspace notification.)
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-              let id = PrivateAPI.windowID(of: element) else { return }
+        let focusChangedInBackgroundApp = NSWorkspace.shared.frontmostApplication?.processIdentifier != pid
+        guard !focusChangedInBackgroundApp, let id = PrivateAPI.windowID(of: element) else { return }
         list.touch(id)
     }
 }

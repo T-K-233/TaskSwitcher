@@ -3,9 +3,7 @@ import SwitcherCore
 import UniformTypeIdentifiers
 
 protocol SwitcherViewDelegate: AnyObject {
-    /// An item of the main row: an app icon, or a window tile in the window layout.
     func switcherViewHoverItem(_ index: Int)
-    /// A thumbnail of the app layout's window list.
     func switcherViewHoverWindow(_ index: Int)
     func switcherViewClickItem(_ index: Int)
     func switcherViewClickWindow(_ index: Int)
@@ -20,20 +18,20 @@ struct ThumbnailImage {
 
 typealias ThumbnailLookup = (UInt32) -> ThumbnailImage?
 
-/// Room around each panel for its drop shadow.
 private let shadowMargin: CGFloat = 24
+private let minimizedWindowOpacity: CGFloat = 0.6
+private let scrollEdgeTolerance: CGFloat = 0.5
+private let highQuality: [NSImageRep.HintKey: Any] = [.interpolation: NSNumber(value: NSImageInterpolation.high.rawValue)]
 
-/// The full-screen content of the switcher panel (GNOME's `.switcher-popup` container): either the
-/// app list centered on screen with the selected app's thumbnail list below it, or one row of
-/// window tiles.
 final class SwitcherRootView: NSView {
-    weak var delegate: SwitcherViewDelegate?
+    private static let clickCatcherColor = NSColor(white: 0, alpha: 0.01)
+    private static let thumbnailFadeDuration: TimeInterval = 0.1
+    private static let trackpadScrollStep: CGFloat = 30
 
+    weak var delegate: SwitcherViewDelegate?
     let theme = SwitcherTheme.ubuntu
     private(set) var metrics = SwitcherMetrics.gnome
-    /// The area to center in, in view coordinates (the screen's visible frame).
     var layoutBounds: CGRect = .zero
-
     private let appStrip = AppStripView()
     private let thumbStrip = ThumbStripView()
     private let windowStrip = WindowStripView()
@@ -67,8 +65,6 @@ final class SwitcherRootView: NSView {
 
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    // MARK: Rendering
 
     func present(model: SwitcherModel, icons: [Int32: NSImage], thumbnails: @escaping ThumbnailLookup) {
         windowPanel.isHidden = true
@@ -127,13 +123,11 @@ final class SwitcherRootView: NSView {
         windowStrip.needsDisplay = true
     }
 
-    /// A new thumbnail image arrived.
     func refreshThumbnails() {
         thumbStrip.needsDisplay = true
         windowStrip.needsDisplay = true
     }
 
-    /// GNOME fades the thumbnail list in and out over 100 ms (THUMBNAIL_FADE_TIME).
     private func setThumbnailsVisible(_ visible: Bool) {
         guard visible != thumbsVisible else { return }
         thumbsVisible = visible
@@ -141,7 +135,7 @@ final class SwitcherRootView: NSView {
         let serial = thumbsFadeSerial
         if visible { thumbPanel.isHidden = false }
         NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.1
+            context.duration = Self.thumbnailFadeDuration
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             thumbPanel.animator().alphaValue = visible ? 1 : 0
         }, completionHandler: { [weak self] in
@@ -151,15 +145,11 @@ final class SwitcherRootView: NSView {
         })
     }
 
-    /// Nearly invisible, but makes the whole screen catch clicks (click outside = cancel).
     override func draw(_ dirtyRect: NSRect) {
-        NSColor(white: 0, alpha: 0.01).setFill()
+        Self.clickCatcherColor.setFill()
         dirtyRect.fill()
     }
 
-    // MARK: Hit testing
-
-    /// The main-row item under `point`: an app icon or, in the window layout, a window tile.
     func itemIndex(at point: CGPoint) -> Int? {
         if let layout = windowLayout { return layout.itemIndex(at: point, scroll: windowStrip.scroll, padding: metrics.panelPadding) }
         return appLayout?.itemIndex(at: point, scroll: appStrip.scroll, padding: metrics.panelPadding)
@@ -175,8 +165,6 @@ final class SwitcherRootView: NSView {
         if windowLayout?.panelFrame.contains(point) == true { return true }
         return thumbsVisible && thumbLayout?.panelFrame.contains(point) == true
     }
-
-    // MARK: Mouse
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -218,7 +206,7 @@ final class SwitcherRootView: NSView {
         }
         if event.phase == .began { scrollAccumulator = 0 }
         scrollAccumulator += dy
-        let step: CGFloat = 30
+        let step = Self.trackpadScrollStep
         while abs(scrollAccumulator) >= step {
             let up = scrollAccumulator > 0
             delegate?.switcherViewScroll(up: up)
@@ -227,13 +215,7 @@ final class SwitcherRootView: NSView {
     }
 }
 
-// MARK: - Panels
-
-/// Base of the three panel views. On the solid background a panel draws its own rounded rectangle
-/// and shadow inside a margin; on Liquid Glass it fills a glass view edge to edge and draws only
-/// its content. Subclasses draw their items; the panel, clipping and scroll arrows are drawn here.
 class PanelStripView: NSView {
-    /// Distance from the view's edge to the panel's edge.
     var inset: CGFloat = shadowMargin
     var drawsBackground = true
     var metrics = SwitcherMetrics.gnome
@@ -241,13 +223,10 @@ class PanelStripView: NSView {
     let theme = SwitcherTheme.ubuntu
 
     override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }  // the root view handles the mouse
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    /// The layout to draw; nothing is drawn without one.
     var stripLayout: StripLayout? { nil }
 
-    /// Draws the items. `origin` is where item frames start (scrolled); `viewport` is the visible
-    /// part of the row, which drawing is clipped to.
     func drawItems(origin: CGPoint, viewport: CGRect) {}
 
     override func draw(_ dirtyRect: NSRect) {
@@ -256,7 +235,6 @@ class PanelStripView: NSView {
         if drawsBackground {
             drawPanel(panel, theme: theme, metrics: metrics)
         } else {
-            // On glass, a translucent layer that keeps the white labels readable.
             theme.glassScrim.setFill()
             NSBezierPath(roundedRect: panel, xRadius: metrics.panelRadius, yRadius: metrics.panelRadius).fill()
         }
@@ -274,7 +252,6 @@ class PanelStripView: NSView {
         NSBezierPath(roundedRect: frame, xRadius: metrics.itemRadius, yRadius: metrics.itemRadius).fill()
     }
 
-    /// A window preview fitted into `box`, with rounded corners. Returns where it was drawn.
     @discardableResult
     func drawPreview(_ thumbnail: ThumbnailImage, in box: CGRect, fraction: CGFloat) -> CGRect {
         let rect = aspectFit(thumbnail.pointSize, in: box)
@@ -295,27 +272,21 @@ class PanelStripView: NSView {
         ]).draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
 
-    /// Left/right arrows GNOME shows when a list is wider than the screen and can scroll.
     private func drawScrollArrows(panel: CGRect, layout: StripLayout) {
         guard layout.isScrollable else { return }
         let width = floor(metrics.panelPadding / 3)
         let rect = CGRect(x: 0, y: panel.midY - width, width: width, height: width * 2)
-        if scroll > 0.5 {
+        if scroll > scrollEdgeTolerance {
             drawArrow(in: rect.offsetBy(dx: panel.minX + metrics.panelPadding / 2 - width / 2, dy: 0),
                       pointing: .minX, color: theme.arrowBright)
         }
-        if scroll < layout.contentWidth - layout.viewportWidth - 0.5 {
+        if scroll < layout.contentWidth - layout.viewportWidth - scrollEdgeTolerance {
             drawArrow(in: rect.offsetBy(dx: panel.maxX - metrics.panelPadding / 2 - width / 2, dy: 0),
                       pointing: .maxX, color: theme.arrowBright)
         }
     }
 }
 
-private let highQuality: [NSImageRep.HintKey: Any] = [.interpolation: NSNumber(value: NSImageInterpolation.high.rawValue)]
-
-/// Holds one panel: on macOS 26 and later an `NSGlassEffectView` with the panel view as its
-/// content, otherwise the panel view itself drawing the solid background. Its frame always includes
-/// the shadow margin, so the root view lays out both looks the same way.
 final class PanelContainer: NSView {
     let strip: PanelStripView
     private let glassView: NSView?
@@ -354,31 +325,31 @@ final class PanelContainer: NSView {
     }
 }
 
-/// Draws an OSD panel: rounded rectangle, 1 px faint border, soft drop shadow (`%osd_panel`).
 private func drawPanel(_ rect: CGRect, theme: SwitcherTheme, metrics: SwitcherMetrics) {
+    let shadowDrop: CGFloat = 8
+    let hairline: CGFloat = 1
     let path = NSBezierPath(roundedRect: rect, xRadius: metrics.panelRadius, yRadius: metrics.panelRadius)
     NSGraphicsContext.saveGraphicsState()
     let shadow = NSShadow()
     shadow.shadowColor = theme.shadow
-    shadow.shadowOffset = NSSize(width: 0, height: -8)  // box-shadow: 0 8px 8px
-    shadow.shadowBlurRadius = 8
+    shadow.shadowOffset = NSSize(width: 0, height: -shadowDrop)
+    shadow.shadowBlurRadius = shadowDrop
     shadow.set()
     theme.panelBackground.setFill()
     path.fill()
     NSGraphicsContext.restoreGraphicsState()
-
-    let border = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5),
-                              xRadius: metrics.panelRadius - 0.5, yRadius: metrics.panelRadius - 0.5)
-    border.lineWidth = 1
+    let halfHairline = hairline / 2
+    let border = NSBezierPath(roundedRect: rect.insetBy(dx: halfHairline, dy: halfHairline),
+                              xRadius: metrics.panelRadius - halfHairline, yRadius: metrics.panelRadius - halfHairline)
+    border.lineWidth = hairline
     theme.panelBorder.setStroke()
     border.stroke()
 }
 
-/// A filled triangle with a 1 px outline (`SwitcherPopup.drawArrow`).
 private func drawArrow(in rect: CGRect, pointing side: NSRectEdge, color: NSColor) {
     let path = NSBezierPath()
     switch side {
-    case .maxY:  // down, in a flipped view
+    case .maxY:
         path.move(to: CGPoint(x: rect.maxX, y: rect.minY))
         path.line(to: CGPoint(x: rect.midX, y: rect.maxY))
         path.line(to: CGPoint(x: rect.minX, y: rect.minY))
@@ -399,7 +370,6 @@ private func drawArrow(in rect: CGRect, pointing side: NSRectEdge, color: NSColo
     path.fill()
 }
 
-/// The row of app icons with their names.
 final class AppStripView: PanelStripView {
     var layout: AppStripLayout?
     var model: SwitcherModel?
@@ -431,8 +401,10 @@ final class AppStripView: PanelStripView {
     }
 }
 
-/// The window previews of the selected app, with their titles.
 final class ThumbStripView: PanelStripView {
+    private static let fallbackIconMaxSide: CGFloat = 96
+    private static let fallbackIconToBoxHeight: CGFloat = 0.6
+
     var layout: ThumbStripLayout?
     var app: AppItem?
     var icon: NSImage?
@@ -447,12 +419,11 @@ final class ThumbStripView: PanelStripView {
             let frame = layout.itemFrames[index].offsetBy(dx: origin.x, dy: origin.y)
             if index == highlight { fillSelection(frame, theme.selectedFill) }
             let box = layout.thumbnailBox.offsetBy(dx: frame.minX, dy: frame.minY)
-            let fraction: CGFloat = window.isMinimized ? 0.6 : 1
+            let fraction: CGFloat = window.isMinimized ? minimizedWindowOpacity : 1
             if let thumbnail = thumbnails(window.id) {
                 drawPreview(thumbnail, in: box, fraction: fraction)
             } else {
-                // No preview (no Screen Recording permission, minimized, or another Space).
-                let side = min(96, box.height * 0.6)
+                let side = min(Self.fallbackIconMaxSide, box.height * Self.fallbackIconToBoxHeight)
                 let rect = CGRect(x: box.midX - side / 2, y: box.midY - side / 2, width: side, height: side)
                 (icon ?? NSWorkspace.shared.icon(for: .application))
                     .draw(in: rect, from: .zero, operation: .sourceOver, fraction: fraction, respectFlipped: true, hints: nil)
@@ -463,9 +434,12 @@ final class ThumbStripView: PanelStripView {
     }
 }
 
-/// One tile per window (GNOME's `WindowSwitcher` in its default "both" mode): the window preview
-/// with the app's icon in its bottom-right corner, and the selected window's title under the row.
 final class WindowStripView: PanelStripView {
+    private static let badgeMaxSide: CGFloat = 48
+    private static let badgeToPreviewHeight: CGFloat = 0.4
+    private static let iconOnlyToPreviewHeight: CGFloat = 0.75
+    private static let cullingSlack: CGFloat = 1
+
     var layout: WindowStripLayout?
     var model: WindowSwitcherModel?
     var icons: [Int32: NSImage] = [:]
@@ -475,23 +449,21 @@ final class WindowStripView: PanelStripView {
 
     override func drawItems(origin: CGPoint, viewport: CGRect) {
         guard let layout, let model else { return }
-        // GNOME puts a 48 px icon over a 128 px preview; keep that proportion at every preview size.
-        let badgeSide = min(48, round(layout.previewSize.height * 0.4))
+        let badgeSide = min(Self.badgeMaxSide, round(layout.previewSize.height * Self.badgeToPreviewHeight))
+        let visibleArea = viewport.insetBy(dx: -Self.cullingSlack, dy: 0)
         for (index, tile) in model.tiles.enumerated() where layout.itemFrames.indices.contains(index) {
             let frame = layout.itemFrames[index].offsetBy(dx: origin.x, dy: origin.y)
-            guard frame.maxX >= viewport.minX - 1, frame.minX <= viewport.maxX + 1 else { continue }
+            guard frame.maxX >= visibleArea.minX, frame.minX <= visibleArea.maxX else { continue }
             if index == model.selectedIndex { fillSelection(frame, theme.selectedFill) }
             let box = layout.previewBox.offsetBy(dx: frame.minX, dy: frame.minY)
             let icon = icons[tile.pid] ?? NSWorkspace.shared.icon(for: .application)
-            let fraction: CGFloat = model.window(of: tile)?.isMinimized == true ? 0.6 : 1
+            let fraction: CGFloat = model.window(of: tile)?.isMinimized == true ? minimizedWindowOpacity : 1
             if let id = tile.windowID, let thumbnail = thumbnails(id) {
                 drawPreview(thumbnail, in: box, fraction: fraction)
                 let badge = CGRect(x: box.maxX - badgeSide, y: box.maxY - badgeSide, width: badgeSide, height: badgeSide)
                 icon.draw(in: badge, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: highQuality)
             } else {
-                // No preview (no Screen Recording permission, minimized, another Space, or no window):
-                // the app icon alone, like GNOME's icon-only mode (96 px in a 128 px box).
-                let side = floor(box.height * 0.75)
+                let side = floor(box.height * Self.iconOnlyToPreviewHeight)
                 let rect = CGRect(x: box.midX - side / 2, y: box.midY - side / 2, width: side, height: side)
                 icon.draw(in: rect, from: .zero, operation: .sourceOver, fraction: fraction, respectFlipped: true, hints: highQuality)
             }

@@ -5,18 +5,14 @@ enum TriggerKey: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 
     var flag: CGEventFlags { self == .option ? .maskAlternate : .maskCommand }
-    /// Modifiers that must not be held, so ⌃⌥Tab etc. stay available to other apps.
     var conflictingFlags: CGEventFlags {
         self == .option ? [.maskCommand, .maskControl] : [.maskAlternate, .maskControl]
     }
     var symbol: String { self == .option ? "⌥" : "⌘" }
 }
 
-/// How the switcher lays out apps that have several windows.
 enum SwitcherLayoutMode: String, CaseIterable, Identifiable {
-    /// Every window is its own tile (GNOME's window switcher), grouped by app.
     case windows
-    /// One icon per app; the selected app's windows appear underneath right away.
     case apps
     var id: String { rawValue }
 }
@@ -26,7 +22,6 @@ enum Placement: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-/// UserDefaults-backed preferences; the SwiftUI preferences view binds the same keys with @AppStorage.
 final class AppSettings {
     static let shared = AppSettings()
 
@@ -55,9 +50,9 @@ final class AppSettings {
             Key.windowPreviews: true,
             Key.includeMinimized: true,
             Key.includeHiddenApps: true,
-            Key.includeOtherSpaces: true,  // GNOME's app-switcher current-workspace-only defaults to false
+            Key.includeOtherSpaces: true,
             Key.includeAppsWithoutWindows: false,
-            Key.popupDelay: 150,  // POPUP_DELAY_TIMEOUT
+            Key.popupDelay: 150,
             Key.paused: false,
             Key.reverseMouseScrolling: false,
         ])
@@ -75,7 +70,6 @@ final class AppSettings {
         get { defaults.bool(forKey: Key.paused) }
         set { defaults.set(newValue, forKey: Key.paused) }
     }
-
     var reverseMouseScrolling: Bool { defaults.bool(forKey: Key.reverseMouseScrolling) }
 
     var inventoryOptions: InventoryOptions {

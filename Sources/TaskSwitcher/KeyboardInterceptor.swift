@@ -7,11 +7,6 @@ protocol KeyboardInterceptorDelegate: AnyObject {
     func interceptorTriggerReleased()
 }
 
-/// A CGEvent tap that turns ⌥Tab / ⌥` into switcher sessions.
-///
-/// Like GNOME's modal grab, while a session is open every key press goes to the switcher, and
-/// releasing the trigger modifier ends it. Events are forwarded to the delegate on the main thread
-/// in order.
 final class KeyboardInterceptor {
     weak var delegate: KeyboardInterceptorDelegate?
 
@@ -40,12 +35,10 @@ final class KeyboardInterceptor {
         set { withState { $0.enabled = newValue } }
     }
 
-    /// Called by the controller when the popup closes for any reason.
     func endSession() {
         withState { $0.sessionActive = false }
     }
 
-    /// Fails until the app has the Accessibility permission.
     @discardableResult
     func start() -> Bool { tap.start() }
 
@@ -53,8 +46,6 @@ final class KeyboardInterceptor {
         tap.stop()
         endSession()
     }
-
-    // MARK: - Event handling (event tap thread)
 
     private func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         let pass = Unmanaged.passUnretained(event)
@@ -66,7 +57,7 @@ final class KeyboardInterceptor {
                 return true
             }
             if released { onMain { $0.interceptorTriggerReleased() } }
-            return pass  // apps must still see modifier changes
+            return pass
 
         case .keyDown:
             let keyCode = event.getIntegerValueField(.keyboardEventKeycode)

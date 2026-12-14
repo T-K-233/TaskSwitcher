@@ -4,11 +4,12 @@ import SwiftUI
 import SwitcherCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private static let unresponsiveAppTimeout: Float = 0.25
+    private static let accessibilityCheckInterval: TimeInterval = 1.5
+
     private let settings = AppSettings.shared
     private let interceptor = KeyboardInterceptor()
-    /// Reverses mouse wheels and leaves trackpads alone. Runs only while the setting is on, and
-    /// regardless of Pause, which is about the keyboard shortcut.
-    private let scrollTap = EventTap(name: "Task Switcher scrolling", events: [.scrollWheel]) { _, event in
+    private let mouseScrollReverser = EventTap(name: "Task Switcher scrolling", events: [.scrollWheel]) { _, event in
         if ScrollEvent.isFromMouseWheel(event) { ScrollEvent.reverse(event) }
         return Unmanaged.passUnretained(event)
     }
@@ -16,21 +17,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var permissionTimer: Timer?
     private var preferencesWindow: NSWindow?
-    /// Whether we last switched the Dock's ⌘Tab off; nil until the first `applySettings`.
     private var nativeCommandTabDisabled: Bool?
     private var defaultsObserver: NSObjectProtocol?
     private var signalSources: [DispatchSourceSignal] = []
     private var askedForScreenRecording = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        AX.setGlobalTimeout(0.25)
+        AX.setGlobalTimeout(Self.unresponsiveAppTimeout)
         controller = SwitcherController(inventory: WindowInventory(mru: AppMRUTracker(), windowMRU: WindowMRUTracker()),
                                         settings: settings)
         controller.interceptor = interceptor
         interceptor.delegate = controller
 
         setUpStatusItem()
-        restoreCommandTabOnSignals()
+        restoreNativeCommandTabWhenKilled()
         applySettings()
         defaultsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main
@@ -38,8 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         if !startInterceptor(prompt: true) {
             showPreferences()
-            // Keep checking until the user flips the switch in System Settings.
-            permissionTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] timer in
+            permissionTimer = Timer.scheduledTimer(withTimeInterval: Self.accessibilityCheckInterval, repeats: true) { [weak self] timer in
                 if self?.startInterceptor(prompt: false) == true { timer.invalidate() }
             }
         }
@@ -47,7 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         interceptor.stop()
-        scrollTap.stop()
+        mouseScrollReverser.stop()
         restoreNativeCommandTab()
     }
 
@@ -56,8 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         nativeCommandTabDisabled = false
     }
 
-    /// `kill`, logout and Ctrl-C would otherwise leave the Mac without any ⌘Tab until the next login.
-    private func restoreCommandTabOnSignals() {
+    private func restoreNativeCommandTabWhenKilled() {
         for sig in [SIGTERM, SIGINT, SIGHUP] {
             signal(sig, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
@@ -71,7 +69,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// Launching the app again (Finder, Spotlight) opens the preferences, as Contexts does.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         showPreferences()
         return true
@@ -86,9 +83,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return true
     }
 
-    /// Window previews need Screen Recording. Ask once Accessibility is sorted out, so the two system
-    /// prompts don't arrive at the same time. macOS shows its prompt only the first time; after that
-    /// the menu and the settings window point to System Settings.
     private func requestScreenRecordingIfNeeded() {
         guard settings.windowPreviews, !askedForScreenRecording, !controller.thumbnails.hasPermission else { return }
         askedForScreenRecording = true
@@ -96,23 +90,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func applySettings() {
-        let trigger = settings.trigger
-        interceptor.trigger = trigger
+        interceptor.trigger = settings.trigger
         interceptor.isEnabled = !settings.paused
         statusItem?.button?.appearsDisabled = settings.paused || !interceptor.isRunning
-        // Owning ⌘Tab means switching the Dock's own switcher off, but only while we can really take
-        // over: not when paused, and not before the Accessibility permission lets the event tap run.
-        let disable = trigger == .command && !settings.paused && interceptor.isRunning
-        if disable != nativeCommandTabDisabled {
-            PrivateAPI.setNativeCommandTabEnabled(!disable)
-            nativeCommandTabDisabled = disable
-        }
-        // Without Accessibility this fails; granting it calls `applySettings` again.
-        if settings.reverseMouseScrolling, interceptor.isRunning { scrollTap.start() }
-        if !settings.reverseMouseScrolling { scrollTap.stop() }
+        updateNativeCommandTab()
+        updateMouseScrollReverser()
     }
 
-    // MARK: - Status item
+    private func updateNativeCommandTab() {
+        let canOwnCommandTab = settings.trigger == .command && !settings.paused && interceptor.isRunning
+        if canOwnCommandTab != nativeCommandTabDisabled {
+            PrivateAPI.setNativeCommandTabEnabled(!canOwnCommandTab)
+            nativeCommandTabDisabled = canOwnCommandTab
+        }
+    }
+
+    private func updateMouseScrollReverser() {
+        let hasAccessibility = interceptor.isRunning
+        if settings.reverseMouseScrolling && hasAccessibility {
+            mouseScrollReverser.start()
+        } else if !settings.reverseMouseScrolling {
+            mouseScrollReverser.stop()
+        }
+    }
 
     private func setUpStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -162,8 +162,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func showPreferencesAction() {
         showPreferences()
     }
-
-    // MARK: - Preferences
 
     private func showPreferences() {
         if preferencesWindow == nil {

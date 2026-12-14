@@ -1,32 +1,22 @@
 import Foundation
 
-/// One tile of the window layout: a window, or an app that has no windows.
 public struct WindowTile: Equatable, Hashable, Sendable {
     public var pid: Int32
-    /// Index into the app's `windows`; nil for an app without windows.
     public var windowIndex: Int?
-    /// Stable identity across removals.
     public var windowID: UInt32?
 }
 
-/// The "every window is its own tile" layout, modelled on GNOME's `WindowSwitcherPopup`
-/// (`switch-windows`): one tile per window, most recently used first, whatever app it belongs to.
-/// So a quick ⌘Tab returns to the previous *window*, even another window of the same app, and
-/// repeated ⌘Tabs walk back through the window history.
 public struct WindowSwitcherModel: SwitcherState, Equatable {
+    private static let previouslyUsedTile = 1
+
     public private(set) var apps: [AppItem]
     public private(set) var tiles: [WindowTile] = []
     public private(set) var selectedIndex = 0
     public private(set) var selectionSerial = 0
     public var isRightToLeft = false
-    /// Whether the first tile is the window you are in. It isn't when the frontmost app has no window
-    /// in the list (say, Finder after clicking the desktop); then ⌘Tab selects the first tile.
     public var firstTileIsCurrent = true
-    /// Window ids, most recent first. Windows not in it follow, grouped by app in app order.
     private var windowOrder: [UInt32]
 
-    /// - Parameter windowOrder: window recency across apps, most recent first. Empty keeps each
-    ///   app's windows together, in app order.
     public init(apps: [AppItem], windowOrder: [UInt32] = []) {
         self.apps = apps
         self.windowOrder = windowOrder
@@ -69,15 +59,14 @@ public struct WindowSwitcherModel: SwitcherState, Equatable {
             } else if backward {
                 select(tiles.count - 1)
             } else {
-                select(1)  // the previous window
+                select(Self.previouslyUsedTile)
             }
         case .switchGroup:
-            // ⌘`: the current app's other windows, most recent first.
-            let own = tileIndices(ofApp: firstTileIsCurrent ? tiles[0].pid : apps[0].pid)
-            if own.count > 1 {
-                select(backward ? own[own.count - 1] : own[1])
+            let currentAppTiles = tileIndices(ofApp: firstTileIsCurrent ? tiles[0].pid : apps[0].pid)
+            if currentAppTiles.count > 1 {
+                select(backward ? currentAppTiles[currentAppTiles.count - 1] : currentAppTiles[Self.previouslyUsedTile])
             } else {
-                select(own.first ?? 0)
+                select(currentAppTiles.first ?? 0)
             }
         }
     }
@@ -92,10 +81,9 @@ public struct WindowSwitcherModel: SwitcherState, Equatable {
         case .right:
             select(isRightToLeft ? previousIndex : nextIndex)
         case .switchGroup(let backward):
-            // Cycle through the selected app's windows only.
-            let own = tileIndices(ofApp: tile.pid)
-            guard let position = own.firstIndex(of: selectedIndex) else { return .ignored }
-            select(own[mod(position + (backward ? -1 : 1), own.count)])
+            let sameAppTiles = tileIndices(ofApp: tile.pid)
+            guard let position = sameAppTiles.firstIndex(of: selectedIndex) else { return .ignored }
+            select(sameAppTiles[mod(position + (backward ? -1 : 1), sameAppTiles.count)])
         case .quitApp:
             return .quitApp(pid: tile.pid)
         case .hideApp:
@@ -118,7 +106,6 @@ public struct WindowSwitcherModel: SwitcherState, Equatable {
         select(up ? previousIndex : nextIndex)
     }
 
-    /// Pointer moved onto a tile. Returns whether the selection changed.
     @discardableResult
     public mutating func hover(at index: Int) -> Bool {
         guard tiles.indices.contains(index), index != selectedIndex else { return false }
@@ -131,8 +118,6 @@ public struct WindowSwitcherModel: SwitcherState, Equatable {
         select(index)
         return .finish
     }
-
-    // MARK: - Live changes
 
     public mutating func removeApp(pid: Int32) -> Bool {
         guard let index = apps.firstIndex(where: { $0.pid == pid }) else { return !tiles.isEmpty }
@@ -157,7 +142,6 @@ public struct WindowSwitcherModel: SwitcherState, Equatable {
         return reselect(previous: previous, fallback: removedTile)
     }
 
-    /// Keeps the previously selected tile selected, or falls back to the tile now at `fallback`.
     private mutating func reselect(previous: WindowTile?, fallback: Int) -> Bool {
         guard !tiles.isEmpty else { return false }
         if let previous, let same = tiles.firstIndex(where: { $0.pid == previous.pid && $0.windowID == previous.windowID }) {
@@ -169,20 +153,28 @@ public struct WindowSwitcherModel: SwitcherState, Equatable {
         return true
     }
 
-    // MARK: - Helpers
-
     private mutating func rebuildTiles() {
+        var placed = Set<UInt32>()
+        tiles = recentlyUsedTiles(placed: &placed)
+        appendRemainingTilesGroupedByApp(placed: &placed)
+    }
+
+    private func recentlyUsedTiles(placed: inout Set<UInt32>) -> [WindowTile] {
         var location: [UInt32: (pid: Int32, index: Int)] = [:]
         for app in apps {
             for (index, window) in app.windows.enumerated() where location[window.id] == nil {
                 location[window.id] = (app.pid, index)
             }
         }
-        var placed = Set<UInt32>()
-        tiles = windowOrder.compactMap { id in
-            guard let spot = location[id], placed.insert(id).inserted else { return nil }
-            return WindowTile(pid: spot.pid, windowIndex: spot.index, windowID: id)
+        var result: [WindowTile] = []
+        for id in windowOrder {
+            guard let spot = location[id], placed.insert(id).inserted else { continue }
+            result.append(WindowTile(pid: spot.pid, windowIndex: spot.index, windowID: id))
         }
+        return result
+    }
+
+    private mutating func appendRemainingTilesGroupedByApp(placed: inout Set<UInt32>) {
         for app in apps {
             if app.windows.isEmpty {
                 tiles.append(WindowTile(pid: app.pid, windowIndex: nil, windowID: nil))
