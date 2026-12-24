@@ -47,7 +47,7 @@ final class AppSettings {
             Key.trigger: TriggerKey.command.rawValue,
             Key.layout: SwitcherLayoutMode.windows.rawValue,
             Key.placement: Placement.activeScreen.rawValue,
-            Key.windowPreviews: true,
+            Key.windowPreviews: CGPreflightScreenCaptureAccess(),
             Key.includeMinimized: true,
             Key.includeHiddenApps: true,
             Key.includeOtherSpaces: true,

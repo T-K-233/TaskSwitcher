@@ -46,6 +46,11 @@ final class WindowMRUTracker {
 
     @discardableResult
     func touchFocusedWindow(of pid: pid_t) -> CGWindowID? {
+        if pid == SettingsWindow.ownPID {
+            guard let id = SettingsWindow.current?.windowID else { return nil }
+            list.touch(id)
+            return id
+        }
         let (raw, error) = AX.copy(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute)
         guard error == .success, let raw, CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
         guard let id = PrivateAPI.windowID(of: raw as! AXUIElement) else { return nil }
@@ -64,7 +69,7 @@ final class WindowMRUTracker {
     }
 
     private func observe(_ pid: pid_t) {
-        guard observers[pid] == nil, pid != ProcessInfo.processInfo.processIdentifier else { return }
+        guard observers[pid] == nil, pid != SettingsWindow.ownPID else { return }
         var created: AXObserver?
         guard AXObserverCreate(pid, windowFocusCallback, &created) == .success, let observer = created else { return }
         let appElement = AXUIElementCreateApplication(pid)

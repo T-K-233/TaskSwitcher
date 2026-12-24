@@ -32,6 +32,8 @@ final class PreferencesState: ObservableObject {
         let screen = screenRecordingGranted()
         if ax != axGranted { axGranted = ax }
         if screen != screenGranted { screenGranted = screen }
+        let opensAtLogin = SMAppService.mainApp.status == .enabled
+        if opensAtLogin != launchAtLogin { launchAtLogin = opensAtLogin }
     }
 }
 
@@ -41,7 +43,7 @@ struct PreferencesView: View {
     @AppStorage(AppSettings.Key.trigger) private var trigger = TriggerKey.command.rawValue
     @AppStorage(AppSettings.Key.layout) private var layout = SwitcherLayoutMode.windows.rawValue
     @AppStorage(AppSettings.Key.placement) private var placement = Placement.activeScreen.rawValue
-    @AppStorage(AppSettings.Key.windowPreviews) private var windowPreviews = true
+    @AppStorage(AppSettings.Key.windowPreviews) private var windowPreviews = false
     @AppStorage(AppSettings.Key.includeMinimized) private var includeMinimized = true
     @AppStorage(AppSettings.Key.includeHiddenApps) private var includeHiddenApps = true
     @AppStorage(AppSettings.Key.includeOtherSpaces) private var includeOtherSpaces = true
@@ -97,7 +99,10 @@ struct PreferencesView: View {
                 } maximumValueLabel: {
                     Text("Long")
                 }
-                Toggle("Show window previews", isOn: $windowPreviews)
+                Toggle(isOn: $windowPreviews) {
+                    Text("Show window previews")
+                    Text("Needs permission to record the screen. When off, tiles show app icons.")
+                }
             }
 
             Section("Show in Switcher") {
@@ -116,6 +121,10 @@ struct PreferencesView: View {
         .fixedSize(horizontal: false, vertical: true)
         .onAppear { state.refresh() }
         .onReceive(returnedFromSystemSettings) { _ in state.refresh() }
+        .onChange(of: windowPreviews) { _, isOn in
+            state.refresh()
+            if isOn && !state.screenGranted { state.requestScreenRecording() }
+        }
     }
 
     private var isMissingPermission: Bool {

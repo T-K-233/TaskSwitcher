@@ -5,13 +5,15 @@ final class EventTap {
     typealias Handler = (CGEventType, CGEvent) -> Unmanaged<CGEvent>?
 
     private let name: String
+    private let precedesSessionTaps: Bool
     private let mask: CGEventMask
     private let handler: Handler
     private var tap: CFMachPort?
     private var runLoop: CFRunLoop?
 
-    init(name: String, events: [CGEventType], handler: @escaping Handler) {
+    init(name: String, events: [CGEventType], precedesSessionTaps: Bool = false, handler: @escaping Handler) {
         self.name = name
+        self.precedesSessionTaps = precedesSessionTaps
         self.mask = events.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << CGEventMask($1.rawValue)) }
         self.handler = handler
     }
@@ -23,14 +25,8 @@ final class EventTap {
     @discardableResult
     func start() -> Bool {
         guard tap == nil else { return true }
-        guard let tap = CGEvent.tapCreate(
-            tap: .cgSessionEventTap,
-            place: .headInsertEventTap,
-            options: .defaultTap,
-            eventsOfInterest: mask,
-            callback: eventTapCallback,
-            userInfo: Unmanaged.passUnretained(self).toOpaque()
-        ) else { return false }
+        let hidTap = precedesSessionTaps ? createTap(at: .cghidEventTap) : nil
+        guard let tap = hidTap ?? createTap(at: .cgSessionEventTap) else { return false }
         self.tap = tap
 
         let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
@@ -47,6 +43,17 @@ final class EventTap {
         thread.start()
         ready.wait()
         return true
+    }
+
+    private func createTap(at location: CGEventTapLocation) -> CFMachPort? {
+        CGEvent.tapCreate(
+            tap: location,
+            place: .headInsertEventTap,
+            options: .defaultTap,
+            eventsOfInterest: mask,
+            callback: eventTapCallback,
+            userInfo: Unmanaged.passUnretained(self).toOpaque()
+        )
     }
 
     func stop() {

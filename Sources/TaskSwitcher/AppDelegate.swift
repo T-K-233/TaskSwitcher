@@ -16,11 +16,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var controller: SwitcherController!
     private var statusItem: NSStatusItem!
     private var permissionTimer: Timer?
-    private var preferencesWindow: NSWindow?
+    private var settingsWindow: SettingsWindow?
+    private lazy var preferencesState = PreferencesState(
+        accessibilityGranted: { [weak self] in self?.interceptor.isRunning ?? false },
+        screenRecordingGranted: { [weak self] in self?.controller.thumbnails.hasPermission ?? false },
+        requestScreenRecording: { [weak self] in self?.controller.thumbnails.requestPermission() }
+    )
     private var nativeCommandTabDisabled: Bool?
     private var defaultsObserver: NSObjectProtocol?
     private var signalSources: [DispatchSourceSignal] = []
-    private var askedForScreenRecording = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AX.setGlobalTimeout(Self.unresponsiveAppTimeout)
@@ -39,7 +43,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !startInterceptor(prompt: true) {
             showPreferences()
             permissionTimer = Timer.scheduledTimer(withTimeInterval: Self.accessibilityCheckInterval, repeats: true) { [weak self] timer in
-                if self?.startInterceptor(prompt: false) == true { timer.invalidate() }
+                guard let self, self.startInterceptor(prompt: false) else { return }
+                timer.invalidate()
+                self.preferencesState.refresh()
             }
         }
     }
@@ -79,14 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard AX.isTrusted(prompt: prompt), interceptor.start() else { return false }
         controller.inventory.windowMRU.start()
         applySettings()
-        requestScreenRecordingIfNeeded()
         return true
-    }
-
-    private func requestScreenRecordingIfNeeded() {
-        guard settings.windowPreviews, !askedForScreenRecording, !controller.thumbnails.hasPermission else { return }
-        askedForScreenRecording = true
-        controller.thumbnails.requestPermission()
     }
 
     private func applySettings() {
@@ -164,20 +163,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func showPreferences() {
-        if preferencesWindow == nil {
-            let view = PreferencesView(state: PreferencesState(
-                accessibilityGranted: { [weak self] in self?.interceptor.isRunning ?? false },
-                screenRecordingGranted: { [weak self] in self?.controller.thumbnails.hasPermission ?? false },
-                requestScreenRecording: { [weak self] in self?.controller.thumbnails.requestPermission() }
-            ))
-            let window = NSWindow(contentViewController: NSHostingController(rootView: view))
-            window.title = "Task Switcher Settings"
-            window.styleMask = [.titled, .closable]
-            window.isReleasedWhenClosed = false
-            window.center()
-            preferencesWindow = window
-        }
-        NSApp.activate()
-        preferencesWindow?.makeKeyAndOrderFront(nil)
+        preferencesState.refresh()
+        let window = settingsWindow ?? SettingsWindow(rootView: PreferencesView(state: preferencesState))
+        settingsWindow = window
+        window.present()
+        controller.inventory.noteActivated(pid: SettingsWindow.ownPID, windowID: window.windowID)
     }
 }

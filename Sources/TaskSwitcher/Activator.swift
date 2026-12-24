@@ -5,6 +5,10 @@ enum Activator {
     private static let queue = DispatchQueue(label: "TaskSwitcher.activation", qos: .userInteractive)
 
     static func activateApp(pid: pid_t, topWindow: WindowRef?, hasWindows: Bool) {
+        if pid == SettingsWindow.ownPID, let settings = SettingsWindow.current {
+            settings.present()
+            return
+        }
         queue.async {
             guard let app = NSRunningApplication(processIdentifier: pid) else { return }
             if !hasWindows {
@@ -25,6 +29,10 @@ enum Activator {
     }
 
     static func activateWindow(_ ref: WindowRef) {
+        if ref.pid == SettingsWindow.ownPID {
+            SettingsWindow.current?.present()
+            return
+        }
         queue.async {
             guard let app = NSRunningApplication(processIdentifier: ref.pid) else { return }
             if app.isHidden { app.unhide() }
@@ -45,6 +53,11 @@ enum Activator {
     }
 
     static func close(_ ref: WindowRef, completion: @escaping () -> Void) {
+        if ref.pid == SettingsWindow.ownPID {
+            SettingsWindow.current?.close()
+            completion()
+            return
+        }
         queue.async {
             if let window = ref.element, let button: AXUIElement = AX.value(window, kAXCloseButtonAttribute) {
                 AX.perform(button, kAXPressAction)
@@ -58,6 +71,10 @@ enum Activator {
     }
 
     static func quit(pid: pid_t) {
+        if pid == SettingsWindow.ownPID {
+            NSApp.terminate(nil)
+            return
+        }
         NSRunningApplication(processIdentifier: pid)?.terminate()
     }
 

@@ -118,7 +118,7 @@ final class WindowInventory {
     private var elementMisses: [CGWindowID: Date] = [:]
 
     struct AXWindow {
-        let element: AXUIElement
+        let element: AXUIElement?
         let id: CGWindowID?
         let title: String
         let isMinimized: Bool
@@ -170,8 +170,9 @@ final class WindowInventory {
         let recency = Dictionary(windowMRU.list.items.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         let runningApps = switchableApps(options: options)
         let stackOrder = onScreenStackOrder()
-        let candidates = options.includeOtherSpaces ? otherSpaceCandidates(of: runningApps) : [:]
-        let windows = fetchWindows(of: runningApps, otherSpaceCandidates: candidates)
+        let otherApps = runningApps.filter { $0.processIdentifier != SettingsWindow.ownPID }
+        let candidates = options.includeOtherSpaces ? otherSpaceCandidates(of: otherApps) : [:]
+        let windows = fetchWindows(of: runningApps, ownWindows: ownWindows(), otherSpaceCandidates: candidates)
 
         var apps: [AppItem] = []
         var refs: [WindowKey: WindowRef] = [:]
@@ -192,16 +193,25 @@ final class WindowInventory {
     }
 
     func windowStillExists(_ ref: WindowRef) -> Bool {
+        if ref.pid == SettingsWindow.ownPID { return SettingsWindow.current?.windowID == ref.windowID }
         if let element = ref.element { return AX.isAlive(element) }
         return CGWindowInfo.list([.optionIncludingWindow], relativeTo: ref.windowID).contains { $0.id == ref.windowID }
     }
 
     private func switchableApps(options: InventoryOptions) -> [NSRunningApplication] {
-        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let settingsAreSwitchable = SettingsWindow.current.map {
+            options.includeOtherSpaces || NSApp.isHidden || $0.isOnActiveSpace
+        } ?? false
         return NSWorkspace.shared.runningApplications.filter {
-            $0.activationPolicy == .regular && $0.processIdentifier != ownPID && !$0.isTerminated
-                && (options.includeHiddenApps || !$0.isHidden)
+            let isSwitchable = $0.processIdentifier == SettingsWindow.ownPID
+                ? settingsAreSwitchable : $0.activationPolicy == .regular
+            return isSwitchable && !$0.isTerminated && (options.includeHiddenApps || !$0.isHidden)
         }
+    }
+
+    private func ownWindows() -> [AXWindow] {
+        guard let window = SettingsWindow.current else { return [] }
+        return [AXWindow(element: nil, id: window.windowID, title: window.title, isMinimized: false)]
     }
 
     private func onScreenStackOrder() -> [CGWindowID: Int] {
@@ -226,7 +236,8 @@ final class WindowInventory {
         return candidates
     }
 
-    private func fetchWindows(of apps: [NSRunningApplication], otherSpaceCandidates: [pid_t: [CGWindowInfo]])
+    private func fetchWindows(of apps: [NSRunningApplication], ownWindows: [AXWindow],
+                              otherSpaceCandidates: [pid_t: [CGWindowInfo]])
         -> (currentSpace: [[AXWindow]], otherSpace: [[AXWindow]]) {
         var currentSpace = [[AXWindow]](repeating: [], count: apps.count)
         var otherSpace = [[AXWindow]](repeating: [], count: apps.count)
@@ -234,7 +245,7 @@ final class WindowInventory {
             otherSpace.withUnsafeMutableBufferPointer { otherSpaceBuffer in
                 DispatchQueue.concurrentPerform(iterations: apps.count) { index in
                     let pid = apps[index].processIdentifier
-                    currentSpaceBuffer[index] = self.axWindows(of: pid)
+                    currentSpaceBuffer[index] = pid == SettingsWindow.ownPID ? ownWindows : self.axWindows(of: pid)
                     if let candidates = otherSpaceCandidates[pid] {
                         otherSpaceBuffer[index] = self.otherSpaceWindows(of: pid, candidates: candidates)
                     }

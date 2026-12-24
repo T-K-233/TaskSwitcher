@@ -19,7 +19,8 @@ final class KeyboardInterceptor {
 
     private let lock = NSLock()
     private var state = State()
-    private lazy var tap = EventTap(name: "Task Switcher keyboard", events: [.keyDown, .keyUp, .flagsChanged]) {
+    private lazy var tap = EventTap(name: "Task Switcher keyboard", events: [.keyDown, .keyUp, .flagsChanged],
+                                    precedesSessionTaps: true) {
         [unowned self] type, event in self.handle(type: type, event: event)
     }
 

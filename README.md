@@ -2,7 +2,7 @@
 
 # Task Switcher
 
-Task Switcher replaces the macOS **⌘Tab** switcher with the Ubuntu (GNOME Shell) switcher. Each window has a preview tile. The most recently used window is first.
+Task Switcher replaces the macOS **⌘Tab** switcher with the Ubuntu (GNOME Shell) switcher. Each window has a tile, with an optional preview. The most recently used window is first.
 
 ![Window layout on Liquid Glass](docs/screenshots/07-liquid-glass.png)
 
@@ -22,6 +22,8 @@ The behavior and sizes come from the GNOME Shell source (`js/ui/altTab.js`, `js/
 | Q, W, H | Quit the app, close the window, hide the app |
 | Esc | Cancel |
 | Release ⌘ | Go to the selected window |
+
+The shortcut also works in a remote desktop session, such as RustDesk. The remote computer does not get the Tab key.
 
 There are two layouts. **Windows** shows one tile for each window, across all apps and Spaces. **Apps** shows one icon for each app, with its windows below the selected app:
 
@@ -59,10 +61,13 @@ You need macOS 14 or later and the Command Line Tools.
    open "build/Task Switcher.app"
    ```
 
-Allow two permissions in System Settings › Privacy & Security:
+Task Switcher needs one permission in System Settings › Privacy & Security:
 
-- **Accessibility**, for the shortcut
-- **Screen & System Audio Recording**, for window previews. Without it, the tiles show app icons.
+- **Accessibility**, for the shortcut, and to list, focus and close windows
+
+Window previews are optional and need one more permission:
+
+- **Screen & System Audio Recording**. Task Switcher asks for it only when you turn on **Show window previews** in Settings. Without it, the tiles show app icons. macOS has no permission for screen images only. Task Switcher does not record audio.
 
 macOS links the permissions to the code signature. The certificate keeps the signature the same, so the permissions stay on after each build. Without it, you must allow the permissions again after each build.
 
@@ -93,10 +98,10 @@ Click the menu-bar icon, then **Settings…**. To open Settings, you can also op
 - **Open at login**
 - **Show on**: the display with the active window, the display with the pointer, or the main display
 - **Delay before showing**
-- **Show window previews**
+- **Show window previews**: off until you allow screen recording
 - **Show in Switcher**: minimized windows, windows on other Spaces, hidden apps, apps with no open windows
 
-If a permission is missing, Settings shows it at the top.
+If a permission is missing, Settings shows it at the top. While Settings is open, it is in the switcher too.
 
 **Reverse scroll wheel direction** reverses a mouse scroll wheel and does not change the trackpad. The Magic Mouse scrolls like a trackpad, so this setting does not reverse it.
 
@@ -118,7 +123,7 @@ Task Switcher captures previews only while the popup is on screen. It keeps them
 - `WindowInventory`, `WindowMRUTracker`: the window list and the order of last use
 - `Activator`, `PrivateAPI`: focus, raise, hide, quit and close
 - `ThumbnailProvider`, `SwitcherViews`, `SwitcherController`: previews, panels and the switcher session
-- `PreferencesView`: Settings
+- `PreferencesView`, `SettingsWindow`: Settings
 
 The source has no comments. Names and tests explain the code.
 
