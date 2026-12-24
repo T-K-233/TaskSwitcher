@@ -3,13 +3,25 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 CONFIGURATION="${CONFIGURATION:-release}"
-swift build -c "$CONFIGURATION"
-BIN_DIR="$(swift build -c "$CONFIGURATION" --show-bin-path)"
+ARCHS="${ARCHS:-$(uname -m)}"
+build() {
+    swift build -c "$CONFIGURATION" --triple "$1-apple-macosx14.0" --scratch-path ".build/$1" "${@:2}"
+}
+JOBS=()
+for ARCH in $ARCHS; do
+    build "$ARCH" &
+    JOBS+=($!)
+done
+for JOB in "${JOBS[@]}"; do wait "$JOB"; done
+BINARIES=()
+for ARCH in $ARCHS; do
+    BINARIES+=("$(build "$ARCH" --show-bin-path)/TaskSwitcher")
+done
 
 APP="build/Task Switcher.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN_DIR/TaskSwitcher" "$APP/Contents/MacOS/TaskSwitcher"
+lipo -create "${BINARIES[@]}" -output "$APP/Contents/MacOS/TaskSwitcher"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 

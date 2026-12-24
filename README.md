@@ -39,6 +39,12 @@ Differences from GNOME:
 - Window previews are 4:3. GNOME uses squares.
 - The panels stay 16 pt from the screen edge.
 
+## Install
+
+1. Download the `.dmg` file from the [latest release](https://github.com/T-K-233/TaskSwitcher/releases/latest) and open it.
+2. Drag **Task Switcher** to **Applications**.
+3. Open the app. It is not notarized by Apple, so macOS blocks it the first time. Go to System Settings › Privacy & Security and click **Open Anyway**.
+
 ## Build and run
 
 You need macOS 14 or later and the Command Line Tools.
@@ -75,6 +81,12 @@ To use a different certificate:
 
 ```bash
 SIGN_IDENTITY="My Developer Certificate" scripts/build-app.sh
+```
+
+To make the installer (`.dmg`) for Apple silicon and Intel:
+
+```bash
+scripts/build-dmg.sh
 ```
 
 To remove the certificate:
