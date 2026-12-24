@@ -117,6 +117,8 @@ If a permission is missing, Settings shows it at the top. While Settings is open
 
 **Reverse scroll wheel direction** reverses a mouse scroll wheel and does not change the trackpad. The Magic Mouse scrolls like a trackpad, so this setting does not reverse it.
 
+**Check for Updates** in the menu or in Settings asks GitHub for the latest release. If there is a newer version, **Download…** opens its page. Task Switcher does not check by itself and does not install updates.
+
 **Pause** in the menu gives ⌘Tab back to macOS. The menu-bar icon is dim while Task Switcher is paused. Click **Resume** to use Task Switcher again.
 
 Task Switcher captures previews only while the popup is on screen. It keeps them in memory only.
@@ -128,6 +130,7 @@ Task Switcher captures previews only while the popup is on screen. It keeps them
 - `SwitcherModel`, `WindowSwitcherModel`: the Apps and Windows layouts
 - `Layout`: sizes and positions
 - `Keymap`, `ScrollEvent`: key commands and scroll reversal
+- `AppVersion`: the order of release versions
 - `MakeKeyWindowRecord`: the click that gives a window keyboard focus
 
 `Sources/TaskSwitcher` is the app.
@@ -137,6 +140,7 @@ Task Switcher captures previews only while the popup is on screen. It keeps them
 - `Activator`, `PrivateAPI`: focus, raise, hide, quit and close
 - `ThumbnailProvider`, `SwitcherViews`, `SwitcherController`: previews, panels and the switcher session
 - `PreferencesView`, `SettingsWindow`: Settings
+- `UpdateChecker`: the check for a newer release
 
 The source has no comments. Names and tests explain the code.
 

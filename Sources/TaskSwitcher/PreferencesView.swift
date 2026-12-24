@@ -39,6 +39,7 @@ final class PreferencesState: ObservableObject {
 
 struct PreferencesView: View {
     @ObservedObject var state: PreferencesState
+    @ObservedObject var updates: UpdateChecker
 
     @AppStorage(AppSettings.Key.trigger) private var trigger = TriggerKey.command.rawValue
     @AppStorage(AppSettings.Key.layout) private var layout = SwitcherLayoutMode.windows.rawValue
@@ -115,6 +116,20 @@ struct PreferencesView: View {
             Section("Mouse") {
                 Toggle("Reverse scroll wheel direction", isOn: $reverseMouseScrolling)
             }
+
+            Section("Updates") {
+                LabeledContent {
+                    if case .available = updates.status {
+                        Button("Download…", action: updates.openDownloadPage)
+                    } else {
+                        Button("Check for Updates", action: updates.check)
+                            .disabled(updates.status == .checking)
+                    }
+                } label: {
+                    Text("Version \(updates.installedVersion)")
+                    Text(updateStatus)
+                }
+            }
         }
         .formStyle(.grouped)
         .frame(width: 460)
@@ -129,6 +144,16 @@ struct PreferencesView: View {
 
     private var isMissingPermission: Bool {
         !state.axGranted || (windowPreviews && !state.screenGranted)
+    }
+
+    private var updateStatus: String {
+        switch updates.status {
+        case .notChecked: "Checks GitHub only when you ask."
+        case .checking: "Checking…"
+        case .upToDate: "You have the latest version."
+        case .available(let version): "Version \(version) is available."
+        case .failed: "Could not check for updates. Try again later."
+        }
     }
 
     private var modifier: String {

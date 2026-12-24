@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var permissionTimer: Timer?
     private var settingsWindow: SettingsWindow?
+    private let updateChecker = UpdateChecker()
     private lazy var preferencesState = PreferencesState(
         accessibilityGranted: { [weak self] in self?.interceptor.isRunning ?? false },
         screenRecordingGranted: { [weak self] in self?.controller.thumbnails.hasPermission ?? false },
@@ -134,6 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(item(settings.paused ? "Resume" : "Pause", #selector(togglePause)))
         menu.addItem(item("Settings…", #selector(showPreferencesAction), key: ","))
+        menu.addItem(item("Check for Updates…", #selector(checkForUpdates)))
         menu.addItem(.separator())
         menu.addItem(item("Quit Task Switcher", #selector(NSApplication.terminate(_:)), key: "q", target: NSApp))
     }
@@ -162,9 +164,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         showPreferences()
     }
 
+    @objc private func checkForUpdates() {
+        showPreferences()
+        updateChecker.check()
+    }
+
     private func showPreferences() {
         preferencesState.refresh()
-        let window = settingsWindow ?? SettingsWindow(rootView: PreferencesView(state: preferencesState))
+        let window = settingsWindow ?? SettingsWindow(rootView: PreferencesView(state: preferencesState, updates: updateChecker))
         settingsWindow = window
         window.present()
         controller.inventory.noteActivated(pid: SettingsWindow.ownPID, windowID: window.windowID)
