@@ -128,6 +128,7 @@ Task Switcher captures previews only while the popup is on screen. It keeps them
 - `SwitcherModel`, `WindowSwitcherModel`: the Apps and Windows layouts
 - `Layout`: sizes and positions
 - `Keymap`, `ScrollEvent`: key commands and scroll reversal
+- `MakeKeyWindowRecord`: the click that gives a window keyboard focus
 
 `Sources/TaskSwitcher` is the app.
 

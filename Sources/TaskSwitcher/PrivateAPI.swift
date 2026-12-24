@@ -1,6 +1,7 @@
 import ApplicationServices
 import CoreGraphics
 import Foundation
+import SwitcherCore
 
 enum PrivateAPI {
     private static let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)
@@ -86,38 +87,11 @@ enum PrivateAPI {
         guard getProcessForPID(pid, &psn) == noErr else { return false }
         let userGenerated: UInt32 = 0x200
         guard setFrontProcess(&psn, windowID, userGenerated) == .success else { return false }
-        var record = MakeKeyWindowRecord(windowID: windowID)
-        for phase in MakeKeyWindowRecord.phases {
-            record.setPhase(phase)
+        for event in MakeKeyWindowRecord.clickEvents {
+            var record = MakeKeyWindowRecord(windowID: windowID, event: event)
             _ = record.bytes.withUnsafeMutableBufferPointer { postEventRecord(&psn, $0.baseAddress!) }
         }
         return true
-    }
-
-    private struct MakeKeyWindowRecord {
-        static let size = 0xf8
-        static let lengthOffset = 0x04
-        static let phaseOffset = 0x08
-        static let targetMaskRange = 0x20..<0x30
-        static let targetKindOffset = 0x3a
-        static let windowTargetKind: UInt8 = 0x10
-        static let windowIDOffset = 0x3c
-        static let phases: [UInt8] = [0x01, 0x02]
-
-        var bytes = [UInt8](repeating: 0, count: size)
-
-        init(windowID: CGWindowID) {
-            bytes[Self.lengthOffset] = UInt8(Self.size)
-            bytes[Self.targetKindOffset] = Self.windowTargetKind
-            for index in Self.targetMaskRange { bytes[index] = 0xff }
-            withUnsafeBytes(of: windowID.littleEndian) { id in
-                for (offset, byte) in id.enumerated() { bytes[Self.windowIDOffset + offset] = byte }
-            }
-        }
-
-        mutating func setPhase(_ phase: UInt8) {
-            bytes[Self.phaseOffset] = phase
-        }
     }
 
     private typealias CreateWithRemoteTokenFn = @convention(c) (CFData) -> Unmanaged<AXUIElement>?
